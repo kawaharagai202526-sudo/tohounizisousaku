@@ -382,8 +382,10 @@ class StageSelectScene {
 // ------------------------------------------------------------
 //  ミュージックルーム
 // ------------------------------------------------------------
-// 曲が多いので、一度に MUSIC_ROOM_ROWS 曲ずつ見せて、選んでいる曲に合わせて送る（2.8.0）
-const MUSIC_ROOM_ROWS = 7;
+// 一度に MUSIC_ROOM_ROWS 曲ずつ見せて、選んでいる曲に合わせて送る（2.8.0）。
+// 2.23.0 でユーザーの指定「ミュージックルームの説明欄をすべて削除し、名前のみとする」で下の説明欄をなくし、15 曲を一度に見せる（前は 7 曲ずつ）
+const MUSIC_ROOM_ROWS = 15;
+const MUSIC_ROOM_Y = 100, MUSIC_ROOM_GAP = 23;
 class MusicRoomScene {
   constructor() {
     this.sel = Math.max(0, MUSIC_ROOM.indexOf(Sound.songId));
@@ -423,24 +425,13 @@ class MusicRoomScene {
     // 曲名（もとの曲の名前のある曲は、右に（）で添える。2.22.0。長いときは横にちぢめる）
     const items = MUSIC_ROOM.map((id, i) => `${String(i + 1).padStart(2, '0')}. ${songTitle(id)}` + (Sound.songId === id ? '  ♪' : ''));
     const shown = items.slice(this.top, this.top + MUSIC_ROOM_ROWS);
-    this.rects = drawMenuList(ctx, shown, this.sel - this.top, 70, 112, 30, { size: 16, hitW: 500, maxW: 520 });
+    this.rects = drawMenuList(ctx, shown, this.sel - this.top, 70, MUSIC_ROOM_Y, MUSIC_ROOM_GAP, { size: 16, hitW: 500, maxW: 520 });
     // まだ上や下に曲があるときの印
     ctx.textAlign = 'left';
     ctx.font = `12px ${FONT_JP}`;
     ctx.fillStyle = `rgba(255,224,138,${0.6 + 0.4 * Math.sin(this.frame * 0.1)})`;
-    if (this.top > 0) ctx.fillText('▲', 74, 92);
-    if (this.top + MUSIC_ROOM_ROWS < MUSIC_ROOM.length) ctx.fillText('▼', 74, 318);
-    const song = SONGS[MUSIC_ROOM[this.sel]];
-    ctx.fillStyle = 'rgba(16,10,40,0.75)';
-    ctx.fillRect(60, 330, 520, 110);
-    ctx.lineWidth = 1;
-    ctx.strokeStyle = 'rgba(214,186,120,0.6)';
-    ctx.strokeRect(60.5, 330.5, 519, 109);
-    ctx.textAlign = 'left';
-    ctx.textBaseline = 'top';
-    ctx.font = `13px ${FONT_JP}`;
-    ctx.fillStyle = '#f0eaff';
-    song.comment.split('\n').forEach((ln, i) => ctx.fillText(ln, 76, 344 + i * 22));
+    if (this.top > 0) ctx.fillText('▲', 74, MUSIC_ROOM_Y - 20);
+    if (this.top + MUSIC_ROOM_ROWS < MUSIC_ROOM.length) ctx.fillText('▼', 74, MUSIC_ROOM_Y + MUSIC_ROOM_ROWS * MUSIC_ROOM_GAP - 8);
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
     ctx.font = `12px ${FONT_JP}`;

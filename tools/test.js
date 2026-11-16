@@ -397,7 +397,7 @@ test('エンディングのあとにエンドロールが流れ、リザルト�
   });
   assert(r.roll.join('|') === [
     '制作:Claude', 'グラフィック:あるるちんちん/はるひ/Me', 'ＢＧＭ:たにゴリラ/はるひ', 'シナリオ:はるひ/Me',
-    'システム:はるひ', '原案:はるひ/Me', '原作:東方Project',
+    'システム:はるひ', '企画:はるひ/Me', '出演:かきちぃーキッズ', '原作:東方Project', // 2.23.0：原案 → 企画、出演を足した（ユーザーの指定）
   ].join('|') && r.thanks === '遊んでくれてありがとう', `エンドロールの内容: ${JSON.stringify(r)}`);
   assert(r.afterEnding === 'StaffRollScene', `エンディングのあとがエンドロールではない: ${r.afterEnding}`);
   assert(r.done && r.fastFrames < 700, `早送りで最後まで流れない: ${JSON.stringify(r)}`);
@@ -1093,6 +1093,57 @@ test('2.22.0：ちょこっとプレイ（道中 1/3・会話なし・ボスの�
   assert(r.hi === false, 'ちょこっとプレイでハイスコアが残る');
   assert(r.songs[0].endsWith('（エレクトリカルヘルステージ・ラストリモート）') && r.songs[1].endsWith('（complete darkness）') && r.songs[2].endsWith('（千年幻想郷・神さびた古戦場）')
     && !r.songs[3].includes('（') && !r.songs[4].includes('（'), `曲名: ${r.songs}`);
+});
+
+test('2.23.0：曲名・ミュージックルームは名前だけ・6面「福の神」と通常4は Normal が前の Lunatic、Hard/Lunatic はさらに強い', async ({ page }) => {
+  const r = await page.evaluate(() => {
+    const out = {};
+    out.titles = ['stage1', 'boss1', 'stageEx', 'bossEx'].map(id => `${String(MUSIC_ROOM.indexOf(id) + 1).padStart(2, '0')}:${SONGS[id].title}`);
+    out.comments = Object.keys(SONGS).filter(id => 'comment' in SONGS[id]);
+    out.rows = MUSIC_ROOM_ROWS >= MUSIC_ROOM.length;
+    // 福の神と通常4：1回目の惹きつけで撒く弾・開く弾の数、開く弾の実際の速さ（speed × 難易度の速さ）、通常4の1回の弾の数と間
+    const meta = STAGES[5].bosses.find(x => x.id === 'zashiki');
+    const orig = window.fire;
+    out.fuku = {};
+    for (const d of [0, 1, 2, 3]) {
+      const phs = meta.phases.filter(ph => d >= (ph.minDiff || 0));
+      const k = phs.findIndex(ph => ph.name === '惹符「誰もが振り向く福の神」');
+      // 福の神
+      let rec = [], log = [];
+      window.fire = o => { rec.push(o.speed); return orig(o); };
+      const se = Sound.se;
+      Sound.se = function (name, opt) { log.push([rec.length, name]); return se.call(this, name, opt); };
+      startBossTest({ boss: 'zashiki', phase: k + 1, diff: d, only: true });
+      G.cheat = true;
+      for (let f = 0; f < 600 && !log.some(x => x[1] === 'spread'); f++) Game.update();
+      const charge = log.find(x => x[1] === 'charge'), spread = log.find(x => x[1] === 'spread');
+      const bloom = rec.slice(charge[0], spread[0]);
+      const fast = Math.max(...bloom) * bulletSpeedK();
+      // 通常4
+      rec = []; log = [];
+      startBossTest({ boss: 'zashiki', phase: k + 2, diff: d, only: true });
+      G.cheat = true;
+      const fires = [];
+      for (let f = 0; f < 400; f++) { Game.update(); }
+      const vol = log.filter(x => x[1] === 'fire').map(x => x[0]);
+      Sound.se = se;
+      out.fuku[d] = { pulled: charge[0], bloom: bloom.length, fast: +fast.toFixed(3), nonVolley: vol[1] - vol[0], nonVolleys: vol.length };
+    }
+    window.fire = orig;
+    return out;
+  });
+  assert(r.titles.join() === '02:一晩で朽ちた里,03:早すぎる反抗期,14:金気の精力,15:触らずしても祟りアリ', `曲名: ${r.titles}`);
+  assert(!r.comments.length && r.rows, `ミュージックルームの説明欄が残っている: ${r.comments} / 一度に見せる曲 ${r.rows}`);
+  const f = r.fuku;
+  // Easy はそのまま（撒く 16・開く 5×5）、Normal は前の Lunatic（撒く 32・開く 7×5×2・速さも前の Lunatic）
+  assert(f[0].pulled === 16 && f[0].bloom === 25, `Easy の福の神が変わった: ${JSON.stringify(f[0])}`);
+  assert(f[1].pulled === 32 && f[1].bloom === 70, `Normal の福の神が前の Lunatic と同じでない: ${JSON.stringify(f[1])}`);
+  const oldLunaticFast = 2.2 * 1.12 * 1.2; // 開く弾のいちばん速い弾（2つ目の花の 1.9 + 0.3）× 前の Lunatic の弾の速さ × 6面の速さ
+  assert(Math.abs(f[1].fast - oldLunaticFast) < 0.02, `Normal の福の神の弾の速さ ${f[1].fast}（予定 ${oldLunaticFast.toFixed(3)}）`);
+  assert(f[2].pulled > f[1].pulled && f[2].bloom > f[1].bloom && f[2].fast > f[1].fast, `Hard が Normal より強くない: ${JSON.stringify(f)}`);
+  assert(f[3].pulled > f[2].pulled && f[3].bloom > f[2].bloom && f[3].fast > f[2].fast, `Lunatic が Hard より強くない: ${JSON.stringify(f)}`);
+  assert(f[0].nonVolley === 25 && f[1].nonVolley === 35 && f[2].nonVolley === 40 && f[3].nonVolley === 45, `通常4の1回の弾の数: ${JSON.stringify(f)}`);
+  assert(f[1].nonVolleys >= f[0].nonVolleys && f[3].nonVolleys >= f[2].nonVolleys && f[2].nonVolleys >= f[1].nonVolleys, `通常4の撃つ間: ${JSON.stringify(f)}`);
 });
 
 test('ボスの攻撃をひとつずつ動かせる（Lunatic）', async ({ page }) => {

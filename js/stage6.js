@@ -53,8 +53,20 @@ function* footsteps(b, o = {}) {
   }
 }
 
+// 「誰もが振り向く福の神」とその次の通常（通常4）の強さ（2.23.0 でユーザーの指定
+// 「「誰もが振り向く福の神」とその次の通常弾幕をプラクティスのものをノーマルモードにし、ハード、プラクティスはさらに難化する」）。
+// 「プラクティス」は Lunatic（ルナティック）のことと読んだ（プラクティスでも弾幕は難易度と同じで、ちがいがないため。報告した）。
+// lv：強さの段（前の Easy・Normal・Hard・Lunatic が 0〜3）。いまは Easy 0（そのまま）・Normal 3（前の Lunatic）・Hard 4・Lunatic 5
+const FUKU_LV = [0, 3, 4, 5, 5];
+function fukuV(arr) { return arr[FUKU_LV[DIFF]]; }
+// 弾の速さ：難易度で決まる弾の速さ（BULLET_SPEED_SCALE）を打ち消して、段に合う速さにする（Normal は前の Lunatic と同じ速さ）
+const FUKU_SPEED = [0.78, 0.86, 1.0, 1.12, 1.18, 1.26];
+function fukuSpd() { return fukuV(FUKU_SPEED) / BULLET_SPEED_SCALE[DIFF]; }
+
 // 惹きつけ：画面中に撒かれた弾が、ボスに惹きつけられるように集まり、集まりきると花のように開く
+//   o：n（撒く数）・pull（集まる速さ）・gather（集まる時間）・petals（花びらの数）・rings（花の重なり）・spd（弾の速さの倍率）・rest
 function* attraction(b, o = {}) {
+  const spd = o.spd ?? 1;
   for (let loop = 0; ; loop++) {
     const pulled = [];
     const n = o.n ?? dv(16, 20, 26, 32);
@@ -69,7 +81,7 @@ function* attraction(b, o = {}) {
             const d = dist(bl.x, bl.y, b.x, b.y);
             if (d < 26) { bl.speed = 0; yield; continue; }
             bl.angle = angleTo(bl.x, bl.y, b.x, b.y);
-            bl.speed = Math.min(bl.speed + 0.03, o.pull ?? dv(1.3, 1.5, 1.9, 2.2));
+            bl.speed = Math.min(bl.speed + 0.03 * spd, (o.pull ?? dv(1.3, 1.5, 1.9, 2.2)) * spd);
             yield;
           }
         },
@@ -81,13 +93,14 @@ function* attraction(b, o = {}) {
     Sound.se('charge', { dur: CHARGE_FRAMES / 60 });
     for (let f = 0; f < CHARGE_FRAMES; f++) { chargeFx(b.x, b.y, 'rgba(255,220,120,0.9)', 1.5, f); yield; }
     // 花のように開く（2.19.0 でユーザーの指定「誰もが振り向く福の神のチャージ時を c、弾拡時に f」で、散らばるときの音を「k」から「f」にした）
-    for (const bl of pulled) if (bl.alive) { bl.script = null; bl.angle = angleTo(b.x, b.y, bl.x, bl.y) + rand(-0.3, 0.3); bl.speed = 0.5; bl.accel = 0.03; bl.maxSpeed = 2.0; }
-    const petals = dv(5, 5, 6, 7);
-    for (let ring = 0; ring < (DIFF >= 2 ? 2 : 1); ring++) {
+    for (const bl of pulled) if (bl.alive) { bl.script = null; bl.angle = angleTo(b.x, b.y, bl.x, bl.y) + rand(-0.3, 0.3); bl.speed = 0.5 * spd; bl.accel = 0.03 * spd; bl.maxSpeed = 2.0 * spd; }
+    const petals = o.petals ?? dv(5, 5, 6, 7), rings = o.rings ?? (DIFF >= 2 ? 2 : 1);
+    for (let ring = 0; ring < rings; ring++) {
       for (let p = 0; p < petals; p++) {
         for (let k = 0; k < 5; k++) {
-          const a = (p * TAU) / petals + ring * (Math.PI / petals) + (k - 2) * 0.12;
-          fire({ x: b.x, y: b.y, angle: a, speed: 1.2 + (2 - Math.abs(k - 2)) * 0.35 + ring * 0.3, type: 'ball', color: ring ? 'pink' : 'gold', silent: true });
+          // 重なりは花びらのあいだを均等にずらす（2つのときは前と同じ π/petals。3つ目が1つ目と同じ向きに重ならないように。2.23.0）
+          const a = (p * TAU) / petals + ring * (TAU / petals / rings) + (k - 2) * 0.12;
+          fire({ x: b.x, y: b.y, angle: a, speed: (1.2 + (2 - Math.abs(k - 2)) * 0.35 + ring * 0.3) * spd, type: 'ball', color: ['gold', 'pink', 'orange'][ring % 3], silent: true });
         }
       }
     }
@@ -274,24 +287,29 @@ const ZASHIKI_PHASES = [
     type: 'spell', name: '惹符「誰もが振り向く福の神」', hp: 1900, time: 45,
     *script(b) {
       yield* b.moveTo(FIELD_W / 2, 110, 40);
-      yield* attraction(b);
+      // 2.23.0：Normal は前の Lunatic、Hard・Lunatic はさらに強く（fukuV。前はすべて attraction の決まりの値）
+      yield* attraction(b, {
+        n: fukuV([16, 20, 26, 32, 38, 44]), pull: fukuV([1.3, 1.5, 1.9, 2.2, 2.45, 2.7]), gather: fukuV([180, 170, 150, 130, 118, 106]),
+        petals: fukuV([5, 5, 6, 7, 8, 9]), rings: fukuV([1, 1, 2, 2, 2, 3]), spd: fukuSpd(),
+      });
     },
   },
   {
-    // 通常4：金色の光弾を花のように開く
+    // 通常4：金色の光弾を花のように開く。2.23.0：Normal は前の Lunatic、Hard・Lunatic はさらに強く（fukuV）
     type: 'non', hp: 1400, time: 30,
     *script(b) {
       yield* b.moveTo(FIELD_W / 2, 100, 40);
+      const spd = fukuSpd();
       for (let loop = 0; ; loop++) {
-        const petals = dv(5, 6, 6, 7), off = rand(TAU);
+        const petals = fukuV([5, 6, 6, 7, 8, 9]), off = rand(TAU);
         for (let p = 0; p < petals; p++) {
           for (let k = 0; k < 5; k++) {
             const a = off + (p * TAU) / petals + (k - 2) * 0.1;
-            fire({ x: b.x, y: b.y, angle: a, speed: 1.3 + (2 - Math.abs(k - 2)) * 0.3, accel: -0.01, minSpeed: 1.1, angVel: (loop % 2 ? 1 : -1) * 0.004, type: 'ball', color: 'gold', silent: true });
+            fire({ x: b.x, y: b.y, angle: a, speed: (1.3 + (2 - Math.abs(k - 2)) * 0.3) * spd, accel: -0.01 * spd, minSpeed: 1.1 * spd, angVel: (loop % 2 ? 1 : -1) * 0.004, type: 'ball', color: 'gold', silent: true });
           }
         }
         Sound.se('fire');
-        yield dv(64, 56, 48, 42);
+        yield fukuV([64, 56, 48, 42, 38, 34]);
       }
     },
   },

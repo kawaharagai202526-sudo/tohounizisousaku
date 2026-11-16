@@ -223,7 +223,7 @@ js/extra.js の `setKyou(g, 方角, { next, power })` で凶方を決める。�
 
 ## 音楽
 
-- `js/music.js` の `SONGS`。1曲は `{ title, comment, bpm, lead, chords, melody, backing }`。
+- `js/music.js` の `SONGS`。1曲は `{ title, bpm, lead, chords, melody, backing }`。
   メロディは MML（`o5 e4. d8 c4 |` のように書く。`|` は小節線で、長さのずれをテストが見つける）
 - 曲の途中でテンポとドラムを変えるときは `parts: [{ bar: 何小節目から, bpm, drums, ramp: 前の何小節で次のテンポへ近づけるか }]`
   （2.4.0 の4面ボス・5面ボスの曲）。ループは曲の最後から `loopBar`（書かなければ最初）へ戻る
@@ -236,7 +236,7 @@ js/extra.js の `setKyou(g, 方角, { next, power })` で凶方を決める。�
   フェードの始まりと終わりは、曲の中のくり返し（同じ部分）の1周まえとの大きさの比を測って、直線に合わせて決める。
   共有ページは 16MB までなので、大きい曲は AAC（`ffmpeg -c:a aac -b:a 80k`。モノラルなら `-ac 1`）にしなおす
 - 音声ファイルをそのまま曲にするときは `node tools/embed-audio.js 曲ID ファイル [ループの終わりの秒] [ループの始まりの秒] [--intro] [--xf 秒] [--fade 始まり,終わり]`。
-  `js/bgmfiles.js` に base64 で入り（file:// でも読める）、`SONGS` に `{ title, comment, audio: '曲ID', bpm }` と書けば鳴る
+  `js/bgmfiles.js` に base64 で入り（file:// でも読める）、`SONGS` に `{ title, audio: '曲ID', bpm }` と書けば鳴る
   （`bpm` はキーの演出が拍を合わせるのに使うだけ。`vol` で音量。ほかの曲とそろえるなら、ならした大きさ（RMS）が 0.15 くらいになるように）。
   鳴らすときに前後の無音を自動で切り、つなぎ目を 0.03 秒重ねてループする（`makeLoopBuffer`）。動画（mp4）の音声は
   `ffmpeg -i 動画.mp4 -vn -c:a copy 音声.m4a` で変換せずに取り出せる。
@@ -246,7 +246,7 @@ js/extra.js の `setKyou(g, 方角, { next, power })` で凶方を決める。�
 - 曲を使う場所：ステージの `bgm`、`bosses` の `bgm`、会話の `{ bgm }`、タイトルは `'title'`
 - 難易度でちがう曲にするときは、もとの曲に `byDiff: { 難易度: '曲ID' }`（0=Easy〜3=Lunatic）。ゲーム中は `songForDiff(曲ID)` で選ぶ
   （2.9.0〜2.17.x の6面ボスは、Lunatic のとき別の曲だった。いまは使っていない）。ミュージックルームでは選ばれないので、両方を `MUSIC_ROOM` に入れる
-- ミュージックルームの並びは `MUSIC_ROOM`
+- ミュージックルームの並びは `MUSIC_ROOM`。曲名だけを出す（曲の説明 `comment` は 2.23.0 でなくした）
 
 ## 効果音
 

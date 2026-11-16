@@ -445,7 +445,7 @@ const GAME_INFO = {
 };
 
 // ゲームの版（package.json の version と同じにする。テストで確かめている）
-const GAME_VERSION = '2.22.0';
+const GAME_VERSION = '2.23.0';
 
 // 難易度 0:Easy 1:Normal 2:Hard 3:Lunatic 4:Extra（エキストラステージだけの難易度。難易度選択には出ない）
 let DIFF = 1;
@@ -1863,13 +1863,14 @@ function compileSong(def) {
 //  audio: 音声ファイルの曲（js/bgmfiles.js の BGM_FILES のID）。MML ではなく、もらった音をそのままループで鳴らす
 //         （1〜6面の道中は 2.6.0、4〜6面とエキストラのボスは 2.18.0）。vol で音の大きさ
 //  byDiff: 難易度でちがう曲にする（{ 3: '曲ID' } なら Lunatic のときその曲。songForDiff。いまは使っていない）
+//  note: 曲名の右に（）で添える、もとの曲の名前（2.22.0。songTitle）
 //  ほかの曲はオリジナル（エキストラの道中の曲は 2.8.0 で作った仮のもの）
+//  曲ごとの説明（comment。ミュージックルームの下の欄）は、2.23.0 でユーザーの指定「ミュージックルームの説明欄をすべて削除し、名前のみとする」でなくした
 // ============================================================
 
 const SONGS = {
   title: {
     title: '座敷に灯る夜',
-    comment: 'タイトル画面のテーマです（曲名は仮）。\n古びた座敷にぽつんと灯るあかりのような、静かな始まりをイメージしました。',
     bpm: 108,
     lead: 'piano', leadVol: 0.2,
     chords: ['Am', 'F', 'G', 'Em', 'F', 'G', 'Am', 'Am', 'Dm', 'G', 'C', 'Am', 'Dm', 'E', 'Am', 'E7'],
@@ -1894,15 +1895,13 @@ const SONGS = {
   },
 
   stage1: {
-    title: '一夜で古びた里',
-    comment: '1面のテーマ（曲名は仮）。\nユーザーがくれた曲をそのまま流しています。',
+    title: '一晩で朽ちた里', // ミュージックルームの 02。2.23.0 でユーザーの指定で変えた（前は 一夜で古びた里）
     audio: 'stage1', // js/bgmfiles.js の音声（2.6.0 でユーザーの指定）。もとの音声の終わりのフェードアウトは、ループでは打ち消す（2.18.1）
     bpm: 110, vol: 1.13, // vol：ほかの曲と音の大きさをそろえる（2.18.1 でループの部分で測りなおした。前は 1.43）
   },
 
   boss1: {
-    title: '焼きたての反逆児',
-    comment: '1面ボス・軒端 鬼乃のテーマ（曲名は仮）。\n生まれたばかりの屋根の付喪神。本人は鬼のつもり。\nちょっと怖くて、ちょっとお茶目な曲です。',
+    title: '早すぎる反抗期', // ミュージックルームの 03。2.23.0 でユーザーの指定で変えた（前は 焼きたての反逆児）
     bpm: 160,
     lead: 'trumpet', leadVol: 0.14,
     double: { inst: 'lead', vol: 0.05, shift: -12 },
@@ -1930,14 +1929,12 @@ const SONGS = {
 
   stage2: {
     title: '虫食いの空き家',
-    comment: '2面のテーマ（曲名は仮）。\nユーザーがくれた曲をそのまま流しています。',
     audio: 'stage2', // js/bgmfiles.js の音声（2.6.0 でユーザーの指定）
     bpm: 110, vol: 1.4, // vol：ほかの曲と音の大きさをそろえる
   },
 
   boss2: {
     title: '窓辺のごちそう',
-    comment: '2面ボス・喰代 守子のテーマ（曲名は仮）。\n虫が大好物の家守。元気いっぱい、だけどちょっと食いしんぼう。',
     bpm: 168,
     lead: 'lead', leadVol: 0.12,
     chords: ['Am', 'Am', 'F', 'G', 'Am', 'Am', 'F', 'E', 'F', 'G', 'Em', 'Am', 'F', 'G', 'Am', 'E'],
@@ -1964,14 +1961,12 @@ const SONGS = {
 
   stage3: {
     title: '夕暮れの裏通り',
-    comment: '3面のテーマ（曲名は仮）。\nユーザーがくれた曲をそのまま流しています。',
     audio: 'stage3', // js/bgmfiles.js の音声（2.6.0 でユーザーの指定）
     bpm: 110, vol: 1.51, // vol：ほかの曲と音の大きさをそろえる
   },
 
   boss3: {
     title: 'ぬらりくらりの上がり込み',
-    comment: '3面ボス・滑沢 瓢のテーマ（曲名は仮）。\nよその家にするりと上がりこんで、お茶をすする。\nつかみどころのない、少し切ない曲です。',
     bpm: 156,
     lead: 'trumpet', leadVol: 0.15,
     double: { inst: 'lead', vol: 0.05, shift: -12 },
@@ -1999,7 +1994,6 @@ const SONGS = {
 
   stage4: {
     title: '借りものの間',
-    comment: '4面のテーマ（曲名は仮）。\nユーザーがくれた曲をそのまま流しています。',
     audio: 'stage4', // js/bgmfiles.js の音声（2.6.0 でユーザーの指定）
     bpm: 110, vol: 0.91, // vol：ほかの曲と音の大きさをそろえる
   },
@@ -2007,7 +2001,6 @@ const SONGS = {
   boss4: {
     title: '朽ち果てぬ大黒柱',
     note: 'エレクトリカルヘルステージ・ラストリモート', // 曲名の右に（）で添える、もとの曲の名前（2.22.0 でユーザーの指定。面に付けた。曲を入れかえたら、曲といっしょに動かす）
-    comment: '4面ボス・栂尾 芯のテーマ（曲名は仮）。\nユーザーがくれた曲をそのまま流しています。',
     // 音声ファイルの曲（2.18.0 でユーザーの指定。2.4.0〜2.17.x は、もらった動画から作ったアレンジだった）。
     // はじめの入りを1回流してから、くり返しの部分をループする（js/bgmfiles.js の intro。ループの位置は Claude が拍に合わせて決めた）
     // 2.20.2 でユーザーの指定「４面とＥＸのＢＧＭを逆にする」で、エキストラボスの曲（2.18.0 の3個目）と入れかえた（2.18.0〜2.20.1 は1個目 bgm2_merged）。
@@ -2018,7 +2011,6 @@ const SONGS = {
 
   stage5: {
     title: '崩れゆく借りものの屋敷',
-    comment: '5面のテーマ（曲名は仮）。\nユーザーがくれた曲をそのまま流しています。',
     audio: 'stage5', // js/bgmfiles.js の音声（2.6.0 でユーザーの指定）。もとの音声の終わりのフェードアウトは、ループでは打ち消す（2.18.1）
     bpm: 160, vol: 2.18, // vol：ほかの曲と音の大きさをそろえる（2.18.1 でループの部分で測りなおした。前は 2.9）
   },
@@ -2026,7 +2018,6 @@ const SONGS = {
   boss5: {
     title: '家鳴りの狂詩曲',
     note: 'complete darkness', // 曲名の右に（）で添える、もとの曲の名前（2.22.0 でユーザーの指定。面に付けた。曲を入れかえたら、曲といっしょに動かす）。ユーザーの文は「（complete darkness)」で、かっこを全角にそろえた
-    comment: '5面ボス・家鳴 鳴音のテーマ（曲名は仮）。\nユーザーがくれた曲をそのまま流しています。',
     // 音声ファイルの曲（2.18.0 でユーザーの指定。2.4.0〜2.17.x は、もらった動画から作ったアレンジだった）。入りのあとループする
     // 2.20.3 でユーザーの指定「４面とEXを入れ替える そのあと ５面とEXを入れ替える」で、エキストラボスの曲（2.20.2 からは 2.18.0 の1個目 bgm2_merged）
     // と入れかえた（2.18.0〜2.20.2 は2個目）。2.20.4 でユーザーの指定「4面と５面のBGMが逆」で、4面ボスの曲（3個目）と入れかえた
@@ -2036,7 +2027,6 @@ const SONGS = {
 
   stage6: {
     title: '瓦礫の空に鈴が鳴る',
-    comment: '6面のテーマ（曲名は仮）。\nユーザーがくれた曲をそのまま流しています。',
     audio: 'stage6', // js/bgmfiles.js の音声（2.6.0 でユーザーの指定）。小さく始まるはじめと少し小さくなる終わりは、ループに入れない（2.18.1）
     bpm: 164, vol: 1.92, // vol：ほかの曲と音の大きさをそろえる
   },
@@ -2044,7 +2034,6 @@ const SONGS = {
   boss6: {
     title: '座敷わらしの家運隆盛',
     note: '千年幻想郷・神さびた古戦場', // 曲名の右に（）で添える、もとの曲の名前（2.22.0 でユーザーの指定。面に付けた。曲を入れかえたら、曲といっしょに動かす）
-    comment: '6面ボス・座敷 宿美のテーマ（曲名は仮）。\nユーザーがくれた曲をそのまま流しています。',
     // 音声ファイルの曲（2.18.0 でユーザーの指定。すべての難易度でこの曲。入りのあとループする）。
     // 2.9.0〜2.17.x は、Lunatic だけ別の曲（boss6lunatic）だった
     audio: 'boss6',
@@ -2052,8 +2041,7 @@ const SONGS = {
   },
 
   stageEx: {
-    title: '方位の果てを巡る',
-    comment: 'エキストラステージのテーマ（曲名は仮）。\n崩れた屋敷の瓦礫を越えると、金色の方位盤がゆっくり回る異界。\nどの方角へ進んでも、誰かに見られているような曲です。',
+    title: '金気の精力', // ミュージックルームの 14。2.23.0 でユーザーの指定で変えた（前は 方位の果てを巡る）
     bpm: 152,
     lead: 'lead', leadVol: 0.13,
     double: { inst: 'bell', vol: 0.05, shift: 12 },
@@ -2080,8 +2068,7 @@ const SONGS = {
   },
 
   bossEx: {
-    title: '金色の祟り神',
-    comment: 'エキストラボス・八重 神世羅のテーマ（曲名は仮）。\nユーザーがくれた曲をそのまま流しています。',
+    title: '触らずしても祟りアリ', // ミュージックルームの 15。2.23.0 でユーザーの指定で変えた（前は 金色の祟り神）
     // 音声ファイルの曲（2.18.0 でユーザーの指定。2.8.0〜2.17.x は Claude が作った仮の曲だった）。入りのあとループする
     // 2.20.2 でユーザーの指定「４面とＥＸのＢＧＭを逆にする」で、4面ボスの曲（2.18.0 の1個目 bgm2_merged）と入れかえ、
     // 2.20.3 でユーザーの指定「そのあと ５面とEXを入れ替える」で、5面ボスの曲（2.18.0 の2個目）と入れかえた
@@ -8548,8 +8535,9 @@ const STAFF_ROLL = {
     { role: 'ＢＧＭ', names: ['たにゴリラ', 'はるひ'] },
     { role: 'シナリオ', names: ['はるひ', 'Me'] },
     { role: 'システム', names: ['はるひ'] },
-    { role: '原案', names: ['はるひ', 'Me'] },
+    { role: '企画', names: ['はるひ', 'Me'] }, // 2.23.0 でユーザーの指定「原案を企画に変更」（前は「原案」）
     // ここにあった2つ目の「制作」は、2.16.1 でユーザーの指定「”制作”がふたつあるため、二個目を削除する」により消した
+    { role: '出演', names: ['かきちぃーキッズ'] }, // 2.23.0 でユーザーの指定「”出演”を追加し、その出演はかきちぃーキッズとする」（場所は Claude が決めた）
     { role: '原作', names: ['東方Project'], note: '上海アリス幻樂団' },
   ],
   thanks: '遊んでくれてありがとう',
@@ -10954,8 +10942,20 @@ function* footsteps(b, o = {}) {
   }
 }
 
+// 「誰もが振り向く福の神」とその次の通常（通常4）の強さ（2.23.0 でユーザーの指定
+// 「「誰もが振り向く福の神」とその次の通常弾幕をプラクティスのものをノーマルモードにし、ハード、プラクティスはさらに難化する」）。
+// 「プラクティス」は Lunatic（ルナティック）のことと読んだ（プラクティスでも弾幕は難易度と同じで、ちがいがないため。報告した）。
+// lv：強さの段（前の Easy・Normal・Hard・Lunatic が 0〜3）。いまは Easy 0（そのまま）・Normal 3（前の Lunatic）・Hard 4・Lunatic 5
+const FUKU_LV = [0, 3, 4, 5, 5];
+function fukuV(arr) { return arr[FUKU_LV[DIFF]]; }
+// 弾の速さ：難易度で決まる弾の速さ（BULLET_SPEED_SCALE）を打ち消して、段に合う速さにする（Normal は前の Lunatic と同じ速さ）
+const FUKU_SPEED = [0.78, 0.86, 1.0, 1.12, 1.18, 1.26];
+function fukuSpd() { return fukuV(FUKU_SPEED) / BULLET_SPEED_SCALE[DIFF]; }
+
 // 惹きつけ：画面中に撒かれた弾が、ボスに惹きつけられるように集まり、集まりきると花のように開く
+//   o：n（撒く数）・pull（集まる速さ）・gather（集まる時間）・petals（花びらの数）・rings（花の重なり）・spd（弾の速さの倍率）・rest
 function* attraction(b, o = {}) {
+  const spd = o.spd ?? 1;
   for (let loop = 0; ; loop++) {
     const pulled = [];
     const n = o.n ?? dv(16, 20, 26, 32);
@@ -10970,7 +10970,7 @@ function* attraction(b, o = {}) {
             const d = dist(bl.x, bl.y, b.x, b.y);
             if (d < 26) { bl.speed = 0; yield; continue; }
             bl.angle = angleTo(bl.x, bl.y, b.x, b.y);
-            bl.speed = Math.min(bl.speed + 0.03, o.pull ?? dv(1.3, 1.5, 1.9, 2.2));
+            bl.speed = Math.min(bl.speed + 0.03 * spd, (o.pull ?? dv(1.3, 1.5, 1.9, 2.2)) * spd);
             yield;
           }
         },
@@ -10982,13 +10982,14 @@ function* attraction(b, o = {}) {
     Sound.se('charge', { dur: CHARGE_FRAMES / 60 });
     for (let f = 0; f < CHARGE_FRAMES; f++) { chargeFx(b.x, b.y, 'rgba(255,220,120,0.9)', 1.5, f); yield; }
     // 花のように開く（2.19.0 でユーザーの指定「誰もが振り向く福の神のチャージ時を c、弾拡時に f」で、散らばるときの音を「k」から「f」にした）
-    for (const bl of pulled) if (bl.alive) { bl.script = null; bl.angle = angleTo(b.x, b.y, bl.x, bl.y) + rand(-0.3, 0.3); bl.speed = 0.5; bl.accel = 0.03; bl.maxSpeed = 2.0; }
-    const petals = dv(5, 5, 6, 7);
-    for (let ring = 0; ring < (DIFF >= 2 ? 2 : 1); ring++) {
+    for (const bl of pulled) if (bl.alive) { bl.script = null; bl.angle = angleTo(b.x, b.y, bl.x, bl.y) + rand(-0.3, 0.3); bl.speed = 0.5 * spd; bl.accel = 0.03 * spd; bl.maxSpeed = 2.0 * spd; }
+    const petals = o.petals ?? dv(5, 5, 6, 7), rings = o.rings ?? (DIFF >= 2 ? 2 : 1);
+    for (let ring = 0; ring < rings; ring++) {
       for (let p = 0; p < petals; p++) {
         for (let k = 0; k < 5; k++) {
-          const a = (p * TAU) / petals + ring * (Math.PI / petals) + (k - 2) * 0.12;
-          fire({ x: b.x, y: b.y, angle: a, speed: 1.2 + (2 - Math.abs(k - 2)) * 0.35 + ring * 0.3, type: 'ball', color: ring ? 'pink' : 'gold', silent: true });
+          // 重なりは花びらのあいだを均等にずらす（2つのときは前と同じ π/petals。3つ目が1つ目と同じ向きに重ならないように。2.23.0）
+          const a = (p * TAU) / petals + ring * (TAU / petals / rings) + (k - 2) * 0.12;
+          fire({ x: b.x, y: b.y, angle: a, speed: (1.2 + (2 - Math.abs(k - 2)) * 0.35 + ring * 0.3) * spd, type: 'ball', color: ['gold', 'pink', 'orange'][ring % 3], silent: true });
         }
       }
     }
@@ -11175,24 +11176,29 @@ const ZASHIKI_PHASES = [
     type: 'spell', name: '惹符「誰もが振り向く福の神」', hp: 1900, time: 45,
     *script(b) {
       yield* b.moveTo(FIELD_W / 2, 110, 40);
-      yield* attraction(b);
+      // 2.23.0：Normal は前の Lunatic、Hard・Lunatic はさらに強く（fukuV。前はすべて attraction の決まりの値）
+      yield* attraction(b, {
+        n: fukuV([16, 20, 26, 32, 38, 44]), pull: fukuV([1.3, 1.5, 1.9, 2.2, 2.45, 2.7]), gather: fukuV([180, 170, 150, 130, 118, 106]),
+        petals: fukuV([5, 5, 6, 7, 8, 9]), rings: fukuV([1, 1, 2, 2, 2, 3]), spd: fukuSpd(),
+      });
     },
   },
   {
-    // 通常4：金色の光弾を花のように開く
+    // 通常4：金色の光弾を花のように開く。2.23.0：Normal は前の Lunatic、Hard・Lunatic はさらに強く（fukuV）
     type: 'non', hp: 1400, time: 30,
     *script(b) {
       yield* b.moveTo(FIELD_W / 2, 100, 40);
+      const spd = fukuSpd();
       for (let loop = 0; ; loop++) {
-        const petals = dv(5, 6, 6, 7), off = rand(TAU);
+        const petals = fukuV([5, 6, 6, 7, 8, 9]), off = rand(TAU);
         for (let p = 0; p < petals; p++) {
           for (let k = 0; k < 5; k++) {
             const a = off + (p * TAU) / petals + (k - 2) * 0.1;
-            fire({ x: b.x, y: b.y, angle: a, speed: 1.3 + (2 - Math.abs(k - 2)) * 0.3, accel: -0.01, minSpeed: 1.1, angVel: (loop % 2 ? 1 : -1) * 0.004, type: 'ball', color: 'gold', silent: true });
+            fire({ x: b.x, y: b.y, angle: a, speed: (1.3 + (2 - Math.abs(k - 2)) * 0.3) * spd, accel: -0.01 * spd, minSpeed: 1.1 * spd, angVel: (loop % 2 ? 1 : -1) * 0.004, type: 'ball', color: 'gold', silent: true });
           }
         }
         Sound.se('fire');
-        yield dv(64, 56, 48, 42);
+        yield fukuV([64, 56, 48, 42, 38, 34]);
       }
     },
   },
@@ -12968,8 +12974,10 @@ class StageSelectScene {
 // ------------------------------------------------------------
 //  ミュージックルーム
 // ------------------------------------------------------------
-// 曲が多いので、一度に MUSIC_ROOM_ROWS 曲ずつ見せて、選んでいる曲に合わせて送る（2.8.0）
-const MUSIC_ROOM_ROWS = 7;
+// 一度に MUSIC_ROOM_ROWS 曲ずつ見せて、選んでいる曲に合わせて送る（2.8.0）。
+// 2.23.0 でユーザーの指定「ミュージックルームの説明欄をすべて削除し、名前のみとする」で下の説明欄をなくし、15 曲を一度に見せる（前は 7 曲ずつ）
+const MUSIC_ROOM_ROWS = 15;
+const MUSIC_ROOM_Y = 100, MUSIC_ROOM_GAP = 23;
 class MusicRoomScene {
   constructor() {
     this.sel = Math.max(0, MUSIC_ROOM.indexOf(Sound.songId));
@@ -13009,24 +13017,13 @@ class MusicRoomScene {
     // 曲名（もとの曲の名前のある曲は、右に（）で添える。2.22.0。長いときは横にちぢめる）
     const items = MUSIC_ROOM.map((id, i) => `${String(i + 1).padStart(2, '0')}. ${songTitle(id)}` + (Sound.songId === id ? '  ♪' : ''));
     const shown = items.slice(this.top, this.top + MUSIC_ROOM_ROWS);
-    this.rects = drawMenuList(ctx, shown, this.sel - this.top, 70, 112, 30, { size: 16, hitW: 500, maxW: 520 });
+    this.rects = drawMenuList(ctx, shown, this.sel - this.top, 70, MUSIC_ROOM_Y, MUSIC_ROOM_GAP, { size: 16, hitW: 500, maxW: 520 });
     // まだ上や下に曲があるときの印
     ctx.textAlign = 'left';
     ctx.font = `12px ${FONT_JP}`;
     ctx.fillStyle = `rgba(255,224,138,${0.6 + 0.4 * Math.sin(this.frame * 0.1)})`;
-    if (this.top > 0) ctx.fillText('▲', 74, 92);
-    if (this.top + MUSIC_ROOM_ROWS < MUSIC_ROOM.length) ctx.fillText('▼', 74, 318);
-    const song = SONGS[MUSIC_ROOM[this.sel]];
-    ctx.fillStyle = 'rgba(16,10,40,0.75)';
-    ctx.fillRect(60, 330, 520, 110);
-    ctx.lineWidth = 1;
-    ctx.strokeStyle = 'rgba(214,186,120,0.6)';
-    ctx.strokeRect(60.5, 330.5, 519, 109);
-    ctx.textAlign = 'left';
-    ctx.textBaseline = 'top';
-    ctx.font = `13px ${FONT_JP}`;
-    ctx.fillStyle = '#f0eaff';
-    song.comment.split('\n').forEach((ln, i) => ctx.fillText(ln, 76, 344 + i * 22));
+    if (this.top > 0) ctx.fillText('▲', 74, MUSIC_ROOM_Y - 20);
+    if (this.top + MUSIC_ROOM_ROWS < MUSIC_ROOM.length) ctx.fillText('▼', 74, MUSIC_ROOM_Y + MUSIC_ROOM_ROWS * MUSIC_ROOM_GAP - 8);
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
     ctx.font = `12px ${FONT_JP}`;

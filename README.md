@@ -203,7 +203,7 @@ audio/            効果音などの音声の素材（ゲームは直接読ま�
 - 曲は `js/music.js` にMML（`o5 e4. d8 c4 o4 a4 |` のような書き方）とコード進行で追加できます
   - 曲の途中でテンポやドラムを変えるときは `parts`。もらった音から曲データを作る道具は `tools/song-from-audio`（使い方はその中の README）
   - 音声ファイル（MP3 など）をそのまま曲にするときは `node tools/embed-audio.js 曲ID ファイル [ループの終わりの秒] [ループの始まりの秒] [--intro] [--xf 秒] [--fade 始まり,終わり]` で
-    `js/bgmfiles.js` に入れ、`SONGS` に `{ title, comment, audio: '曲ID' }` と書く
+    `js/bgmfiles.js` に入れ、`SONGS` に `{ title, audio: '曲ID' }` と書く
 - 効果音の音を入れかえるときは、`audio/a-o` の音を差しかえて `node tools/embed-se.js`。
   どの場面でどの音を鳴らすか・音の大きさは `js/audio.js` の `SE_SAMPLE`（くわしくは `docs/CONTENT_GUIDE.md` の「効果音」）
 
