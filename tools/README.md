@@ -15,7 +15,7 @@ node tools/render-video.mjs waterloo/waterloo-offline.html waterloo.mp4 24 video
 sh tools/make-video.sh pearl-harbor/pearl-harbor-offline.html out
 ```
 
-Playwright をグローバルに入れている場合は、`PLAYWRIGHT_MODULE` にその `index.mjs` の場所を指定してください。
+Playwright をグローバルに入れている場合は、`PLAYWRIGHT_MODULE` にその `index.mjs` の場所を指定してください。実行時間に上限がある環境では `MAX_NEW=3` のように1回で書き出す区間の数を絞り、同じコマンドを繰り返し実行すると続きから進みます。
 
 HTML を `#render` 付きで開くと動画書き出し用のモードになり、操作バーが消えて `window.__render.frame(t)` で任意の時刻を描画できます。
 
