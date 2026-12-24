@@ -84,7 +84,7 @@ const Fx = {
         case 'text': {
           ctx.globalCompositeOperation = 'source-over';
           ctx.globalAlpha = Math.min(1, k * 2);
-          ctx.font = `bold ${p.size || 11}px ${/^[0-9]+$/.test(p.text) ? FONT_NUM : FONT_EN}`;
+          ctx.font = `bold ${p.size || 11}px ${/^[0-9]+$/.test(p.text) ? FONT_NUM : /[^\x20-\x7e]/.test(p.text) ? FONT_JP : FONT_EN}`;
           ctx.textAlign = 'center';
           ctx.textBaseline = 'middle';
           strokeText(ctx, p.text, p.x, p.y, p.color, 'rgba(0,0,0,0.7)', 2.5);

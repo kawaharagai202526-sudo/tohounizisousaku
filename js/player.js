@@ -394,6 +394,9 @@ class Player {
         if (Input.pressed('bomb') && g.bombs > 0) {
           this.state = 'normal';
           this.useBomb(g);
+          // 喰らいボムで助かった合図
+          Fx.ring(this.x, this.y, '#ffffff', 6, 7, 22, 2.5);
+          Fx.text(this.x, this.y - 24, '喰らいボム！', '#ffd0ec', 12, 50);
         } else if (this.timer <= 0) this.die(g);
         return;
       case 'dead':

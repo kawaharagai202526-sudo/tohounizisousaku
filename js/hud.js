@@ -185,6 +185,33 @@ function drawSidePanel(ctx, g) {
 // ------------------------------------------------------------
 //  フィールド内
 // ------------------------------------------------------------
+// 面のはじめ（stageFrame 60〜330）に、アイテム自動回収ライン（POC_LINE）を破線と字で知らせる。ボスだけを試すときは出さない
+function drawPocGuide(ctx, g) {
+  const f = g.stageFrame;
+  if (f < 60 || f > 330 || g.opts.bossTest) return;
+  const a = 0.55 * Math.min(1, (f - 60) / 30, (330 - f) / 30);
+  ctx.save();
+  ctx.strokeStyle = ctx.fillStyle = `rgba(255,232,170,${a})`;
+  ctx.lineWidth = 1;
+  ctx.setLineDash([6, 5]);
+  ctx.beginPath(); ctx.moveTo(0, POC_LINE + 0.5); ctx.lineTo(FIELD_W, POC_LINE + 0.5); ctx.stroke();
+  ctx.font = `10px ${FONT_JP}`;
+  ctx.textAlign = 'right';
+  ctx.textBaseline = 'alphabetic';
+  ctx.fillText('ここより上でアイテム自動回収', FIELD_W - 6, POC_LINE - 4);
+  ctx.restore();
+}
+
+// 喰らいボムの残り時間：自機のまわりで縮む輪
+function drawDeathbombRing(ctx, p) {
+  if (p.state !== 'hit') return;
+  ctx.save();
+  ctx.strokeStyle = 'rgba(255,154,216,0.9)';
+  ctx.lineWidth = 2.5;
+  ctx.beginPath(); ctx.arc(p.x, p.y, 12 + 44 * (p.timer / p.type.deathbomb), 0, TAU); ctx.stroke();
+  ctx.restore();
+}
+
 // 体力ゲージに出す割合（攻撃のはじめは 0 から 30 フレームで満タンまで伸びる）。GameScene.update でも使う
 function bossHpRate(b) { return Math.min(clamp(b.hp / b.maxHp, 0, 1), (b.phaseFrame ?? 99) / 30); }
 

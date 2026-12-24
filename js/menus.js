@@ -32,8 +32,8 @@ function drawMenuList(ctx, items, sel, x, y, gap, o = {}) {
     } else {
       strokeText(ctx, label, px, y + i * gap, col, 'rgba(18,10,44,0.92)', 4, o.maxW);
     }
-    const w = o.hitW || 220;
-    rects.push({ x: o.align === 'center' ? x - w / 2 : x - 20, y: y + i * gap - gap / 2, w, h: gap });
+    const w = o.hitW || 220, h = o.hitH || gap;
+    rects.push({ x: o.align === 'center' ? x - w / 2 : x - 20, y: y + i * gap - h / 2, w, h });
   });
   return rects;
 }
@@ -344,7 +344,9 @@ class StageSelectScene {
   constructor(diff, charId) {
     this.diff = diff;
     this.charId = charId;
-    this.sel = 0;
+    // 前に選んだ面から始める（記録がないときや範囲の外は1面）
+    const last = Store.get('lastStage', 0);
+    this.sel = Number.isInteger(last) && last >= 0 && last < MAIN_STAGE_COUNT ? last : 0;
     this.frame = 0;
     this.rects = [];
   }
@@ -357,6 +359,7 @@ class StageSelectScene {
     if ((Input.pressed('shot') || tap >= 0) && this.frame > 8) {
       if (!STAGES[this.sel]) { Sound.se('cancel'); return; }
       Sound.se('ok');
+      Store.set('lastStage', this.sel);
       Game.setScene(new GameScene({ difficulty: this.diff, character: this.charId, stage: this.sel, practice: true }));
     } else if (backPressed()) {
       Sound.se('cancel');
@@ -703,15 +706,29 @@ class EndingScene {
       // 右側に出るほかのキャラクター（ENDINGS の guest）
       const guest = this.data.guest;
       if (guest && this.page >= guest.from) drawPortrait(ctx, guest.id, 510, 380, 2.6, this.page >= guest.happyFrom ? 'happy' : 'normal', this.frame, true);
+      // 1行が長いときは折り返して、左右の端から離す。後ろに、左右がとける帯を敷く
       ctx.font = `16px ${FONT_JP}`;
-      const lines = this.data.pages[this.page].split('\n');
-      lines.forEach((ln, i) => strokeText(ctx, ln, SCREEN_W / 2, 150 + (i - (lines.length - 1) / 2) * 32, '#f4f0ff', 'rgba(10,0,30,0.9)', 4));
+      const lines = this.data.pages[this.page].split('\n').flatMap(ln => wrapText(ctx, ln, 460));
+      const h = lines.length * 30 + 40;
+      const band = ctx.createLinearGradient(0, 0, SCREEN_W, 0);
+      band.addColorStop(0, 'rgba(8,4,24,0)');
+      band.addColorStop(90 / SCREEN_W, 'rgba(8,4,24,0.6)');
+      band.addColorStop(1 - 90 / SCREEN_W, 'rgba(8,4,24,0.6)');
+      band.addColorStop(1, 'rgba(8,4,24,0)');
+      ctx.fillStyle = band;
+      ctx.fillRect(0, 150 - h / 2, SCREEN_W, h);
+      lines.forEach((ln, i) => strokeText(ctx, ln, SCREEN_W / 2, 150 + (i - (lines.length - 1) / 2) * 30, '#f4f0ff', 'rgba(10,0,30,0.9)', 4));
     } else {
       ctx.font = `italic 700 20px ${FONT_EN}`;
       strokeText(ctx, `Ending No.${PLAYER_IDS.indexOf(this.g.charId) + 1}`, SCREEN_W / 2, 150, '#e8d8a8', 'rgba(0,0,0,0.8)', 3);
       ctx.font = `800 30px ${FONT_JP}`;
       strokeText(ctx, `「${this.data.title}」`, SCREEN_W / 2, 196, '#ffffff', 'rgba(60,20,120,0.9)', 4);
       // 「遊んでくれてありがとう」と原作の名前は、このあとのエンドロールに出す（2.16.0）
+    }
+    if (this.pageFrame > 30) { // 次へ進めるようになったら知らせる
+      ctx.font = `12px ${FONT_JP}`;
+      strokeText(ctx, Input.isTouch ? 'タップでつづける' : 'Z でつづける', SCREEN_W / 2, 460, 'rgba(230,220,255,0.9)', 'rgba(10,0,30,0.9)', 3);
+      if (Math.floor(this.frame / 30) % 2 === 0) strokeText(ctx, '▼', 600, 456, '#ffe8a0', 'rgba(10,0,30,0.9)', 3);
     }
     ctx.globalAlpha = 1;
   }
@@ -807,14 +824,27 @@ class ResultScene {
     this.kind = kind;
     this.frame = 0;
     this.newRecord = g.saveHiScore();
+    // 下に出す項目（2.24.0）。プラクティス（本編の面）は面の選びなおしもできる。エキストラをクリアしたときは「タイトルへ」を選んでおく
+    const retry = { id: 'retry', label: 'もう一度' }, stage = { id: 'stage', label: '面を選びなおす' }, title = { id: 'title', label: 'タイトルへ' };
+    this.items = kind === 'clear' ? [title] : g.practice && !g.extra ? [retry, stage, title] : [retry, title];
+    this.sel = kind === 'extra' ? this.items.length - 1 : 0;
+    this.rects = [];
   }
   enter() { if (this.kind !== 'clear') Sound.playBgm('title'); }
   update() {
     this.frame++;
     menuBG().update();
-    if ((Input.pressed('shot') || Input.anyTap()) && this.frame > 40) {
-      Sound.se('ok');
-      Game.setScene(new TitleScene());
+    if (this.frame <= 40) return; // 表を見る前の連打で始まらないように
+    if (this.items.length > 1) this.sel = menuMove(this.sel, this.items.length);
+    const tap = menuTapIndex(this.rects);
+    if (tap >= 0) this.sel = tap;
+    if (!Input.pressed('shot') && tap < 0) return;
+    Sound.se('ok');
+    const g = this.g;
+    switch (this.items[this.sel].id) {
+      case 'retry': Game.setScene(new GameScene({ ...g.opts, seed: undefined })); break; // 同じ条件で最初から（一時停止の「最初からやり直す」と同じ）
+      case 'stage': Game.setScene(new StageSelectScene(g.opts.difficulty, g.charId)); break;
+      default: Game.setScene(new TitleScene(g.titleItem));
     }
   }
   draw(ctx) {
@@ -849,18 +879,21 @@ class ResultScene {
       ctx.fillStyle = '#ffffff';
       ctx.fillText(v, 470, y);
     });
-    const notes = [];
-    if (this.newRecord) notes.push(['★ ハイスコア更新！ ★', '#ffe070']);
-    // エキストラの面がまだないときは、解放したことだけを知らせる
-    if (g.extraUnlockedNow) notes.push([EXTRA_STAGES.length ? 'エキストラステージが遊べるようになりました！' : 'エキストラステージ解放！（準備中）', '#d8b8ff']);
-    notes.forEach(([text, color], i) => {
+    ctx.textAlign = 'center';
+    if (this.newRecord) { // 題と表のあいだ
+      ctx.font = `800 16px ${FONT_JP}`;
+      strokeText(ctx, '★ ハイスコア更新！ ★', SCREEN_W / 2, 94, '#ffe070', 'rgba(0,0,0,0.8)', 3);
+    }
+    this.rects = drawMenuList(ctx, this.items, this.sel, SCREEN_W / 2, 396, 28, { size: 18, align: 'center', shift: 0, hitH: 30 });
+    // エキストラの解放（本編をクリアしたときだけなので、項目は「タイトルへ」1つ）。エキストラの面がまだないときは、解放したことだけを知らせる
+    if (g.extraUnlockedNow) {
       ctx.textAlign = 'center';
       ctx.font = `800 18px ${FONT_JP}`;
-      strokeText(ctx, text, SCREEN_W / 2, 410 + (i - (notes.length - 1) / 2) * 28, color, 'rgba(0,0,0,0.8)', 3);
-    });
+      strokeText(ctx, EXTRA_STAGES.length ? 'エキストラステージが遊べるようになりました！' : 'エキストラステージ解放！（準備中）', SCREEN_W / 2, 396 + this.items.length * 28 + 8, '#d8b8ff', 'rgba(0,0,0,0.8)', 3);
+    }
     ctx.textAlign = 'center';
     ctx.font = `12px ${FONT_JP}`;
     ctx.fillStyle = 'rgba(220,210,255,0.8)';
-    ctx.fillText(Input.isTouch ? 'タップでタイトルへ' : 'Z でタイトルへ', SCREEN_W / 2, 456);
+    ctx.fillText(Input.isTouch ? 'タップで選択' : '↑↓：選択　Z：決定', SCREEN_W / 2, 466);
   }
 }

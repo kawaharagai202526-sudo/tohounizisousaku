@@ -193,6 +193,9 @@ class GameScene {
     this.startStage(startStage);
   }
 
+  // タイトルへ戻るときに選んでおく項目（遊んだ種類）
+  get titleItem() { return this.extra ? 'extra' : this.chokotto ? 'chokotto' : this.practice ? 'practice' : 'start'; }
+
   enter() { Input.setTouchButtons(TOUCH_BUTTONS); }
   exit() { Input.setTouchButtons([]); }
 
@@ -676,7 +679,7 @@ class GameScene {
         Game.setScene(new GameScene({ ...this.opts, seed: undefined }));
       } else {
         this.saveHiScore();
-        Game.setScene(new TitleScene());
+        Game.setScene(new TitleScene(this.titleItem));
       }
     }
   }
@@ -868,6 +871,7 @@ class GameScene {
     // 背景を暗く・色をうすくして、弾と見分けやすくする（2.21.0。js/backgrounds.js の drawBgVeil）
     drawBgVeil(ctx, this.bg, this.lastSpellBg, this.spellBgAlpha);
     if (this.kyou) drawKyouEdge(ctx, this);
+    drawPocGuide(ctx, this); // 面のはじめに、アイテム自動回収ラインを知らせる
     drawPlayerCutin(ctx, this);
     if (this.boss) this.boss.draw(ctx);
     for (const e of this.enemies) e.draw(ctx);
@@ -875,11 +879,14 @@ class GameScene {
     for (const s of this.shots) s.draw(ctx);
     if (this.player.bomb) this.player.bomb.draw(ctx);
     for (const b of this.player.extraBombs) b.draw(ctx);
+    // 被弾して、まだボムで助かるあいだ（喰らいボム）は、全体を赤黒くする。自機と敵の弾はこのあとに描くので、暗くならない
+    if (this.player.state === 'hit') { ctx.fillStyle = 'rgba(70,0,34,0.30)'; ctx.fillRect(-8, -8, FIELD_W + 16, FIELD_H + 16); }
     this.player.draw(ctx);
     Fx.draw(ctx, 1); // 撃破・命中の光は、敵の弾より下に描く
     for (const l of this.lasers) l.draw(ctx);
     this.bullets.draw(ctx);
     this.player.drawHitbox(ctx);
+    drawDeathbombRing(ctx, this.player);
     Fx.draw(ctx, 0);
     if (this.kyou) drawKyouDial(ctx, this);
     drawCutin(ctx, this);
