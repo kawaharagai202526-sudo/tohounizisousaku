@@ -194,7 +194,7 @@ const Party = {
   draw(ctx) {
     if (!this.active) return;
     ctx.save();
-    ctx.setTransform(Game.scale, 0, 0, Game.scale, 0, 0);
+    Game.applyView(ctx);
     // スポットライト
     ctx.globalCompositeOperation = 'lighter';
     for (let i = 0; i < 4; i++) {
@@ -229,10 +229,11 @@ const Party = {
     // 虹色の枠
     ctx.lineWidth = 3 + 4 * this.pulse;
     ctx.strokeStyle = `hsl(${(this.t * 6) % 360},100%,60%)`;
-    ctx.strokeRect(2, 2, SCREEN_W - 4, SCREEN_H - 4);
+    const v = Game.view, tall = v === VIEW_TALL;
+    ctx.strokeRect(v.x + 2, v.y + 2, v.w - 4, v.h - 4);
     // 文字（ゲーム中は右のパネルのロゴの代わりに出す）
     const inGame = Game.scene instanceof GameScene;
-    const [cx, cy, size] = inGame ? [528, Input.isTouch ? 330 : 400, 24] : [SCREEN_W - 92, 24, 18];
+    const [cx, cy, size] = tall ? [122, 575, 18] : inGame ? [528, Input.isTouch ? 330 : 400, 24] : [SCREEN_W - 92, 24, 18];
     const text = 'PARTY TIME!!';
     ctx.font = `italic 700 ${size}px ${FONT_EN}`;
     ctx.textBaseline = 'middle';

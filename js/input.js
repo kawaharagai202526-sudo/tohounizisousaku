@@ -78,10 +78,10 @@ const Input = {
   },
 
   toLogical(e) {
-    const r = this.canvas.getBoundingClientRect();
+    const r = this.canvas.getBoundingClientRect(), v = Game.view;
     return {
-      x: (e.clientX - r.left) * SCREEN_W / r.width,
-      y: (e.clientY - r.top) * SCREEN_H / r.height,
+      x: v.x + (e.clientX - r.left) * v.w / r.width,
+      y: v.y + (e.clientY - r.top) * v.h / r.height,
     };
   },
 

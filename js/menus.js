@@ -708,7 +708,7 @@ class EndingScene {
       if (guest && this.page >= guest.from) drawPortrait(ctx, guest.id, 510, 380, 2.6, this.page >= guest.happyFrom ? 'happy' : 'normal', this.frame, true);
       // 1行が長いときは折り返して、左右の端から離す。後ろに、左右がとける帯を敷く
       ctx.font = `16px ${FONT_JP}`;
-      const lines = this.data.pages[this.page].split('\n').flatMap(ln => wrapText(ctx, ln, 460));
+      const lines = wrapSentence(ctx, this.data.pages[this.page], 460);
       const h = lines.length * 30 + 40;
       const band = ctx.createLinearGradient(0, 0, SCREEN_W, 0);
       band.addColorStop(0, 'rgba(8,4,24,0)');
@@ -869,7 +869,7 @@ class ResultScene {
       ['コンティニュー', String(g.continues)],
     ];
     rows.forEach(([k, v], i) => {
-      const y = 120 + i * 30;
+      const y = 120 + i * 28;
       ctx.textAlign = 'left';
       ctx.font = `14px ${FONT_JP}`;
       ctx.fillStyle = '#d8d0ff';
@@ -884,16 +884,16 @@ class ResultScene {
       ctx.font = `800 16px ${FONT_JP}`;
       strokeText(ctx, '★ ハイスコア更新！ ★', SCREEN_W / 2, 94, '#ffe070', 'rgba(0,0,0,0.8)', 3);
     }
-    this.rects = drawMenuList(ctx, this.items, this.sel, SCREEN_W / 2, 396, 28, { size: 18, align: 'center', shift: 0, hitH: 30 });
+    this.rects = drawMenuList(ctx, this.items, this.sel, SCREEN_W / 2, 384, 30, { size: 18, align: 'center', shift: 0, hitH: 30 });
     // エキストラの解放（本編をクリアしたときだけなので、項目は「タイトルへ」1つ）。エキストラの面がまだないときは、解放したことだけを知らせる
     if (g.extraUnlockedNow) {
       ctx.textAlign = 'center';
       ctx.font = `800 18px ${FONT_JP}`;
-      strokeText(ctx, EXTRA_STAGES.length ? 'エキストラステージが遊べるようになりました！' : 'エキストラステージ解放！（準備中）', SCREEN_W / 2, 396 + this.items.length * 28 + 8, '#d8b8ff', 'rgba(0,0,0,0.8)', 3);
+      strokeText(ctx, EXTRA_STAGES.length ? 'エキストラステージが遊べるようになりました！' : 'エキストラステージ解放！（準備中）', SCREEN_W / 2, 384 + this.items.length * 30 + 8, '#d8b8ff', 'rgba(0,0,0,0.8)', 3);
     }
     ctx.textAlign = 'center';
     ctx.font = `12px ${FONT_JP}`;
     ctx.fillStyle = 'rgba(220,210,255,0.8)';
-    ctx.fillText(Input.isTouch ? 'タップで選択' : '↑↓：選択　Z：決定', SCREEN_W / 2, 466);
+    ctx.fillText(Input.isTouch ? 'タップで選択' : '↑↓：選択　Z：決定', SCREEN_W / 2, 470);
   }
 }

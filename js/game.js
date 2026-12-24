@@ -196,7 +196,7 @@ class GameScene {
   // タイトルへ戻るときに選んでおく項目（遊んだ種類）
   get titleItem() { return this.extra ? 'extra' : this.chokotto ? 'chokotto' : this.practice ? 'practice' : 'start'; }
 
-  enter() { Input.setTouchButtons(TOUCH_BUTTONS); }
+  enter() { Input.setTouchButtons(touchButtons()); }
   exit() { Input.setTouchButtons([]); }
 
   resetStageState() {
@@ -842,7 +842,7 @@ class GameScene {
   // ---------------- 描画 ----------------
   draw(ctx) {
     ctx.fillStyle = '#000';
-    ctx.fillRect(0, 0, SCREEN_W, SCREEN_H);
+    ctx.fillRect(Game.view.x, Game.view.y, Game.view.w, Game.view.h);
     ctx.save();
     ctx.beginPath();
     ctx.rect(FIELD_X, FIELD_Y, FIELD_W, FIELD_H);

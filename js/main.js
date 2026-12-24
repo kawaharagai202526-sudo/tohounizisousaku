@@ -3,6 +3,13 @@
 //  起動・メインループ
 // ============================================================
 
+// 画面に映す範囲（論理座標）。ふだんは 640×480 の全体。
+// 縦に持ったスマホで遊んでいるあいだだけ、フィールドと、その下に回した情報欄・ボタンを映す（2.24.0。ユーザーが例外として許可）。
+// フィールドの位置（FIELD_X・FIELD_Y）はどちらも同じなので、弾幕・当たり判定・フィールドの中のタップは変わらない
+const VIEW_WIDE = { x: 0, y: 0, w: SCREEN_W, h: SCREEN_H };
+const VIEW_TALL = { x: 24, y: 8, w: 400, h: 632 };
+const TALL_PHONE = typeof matchMedia === 'function' ? matchMedia('(pointer: coarse) and (orientation: portrait) and (max-width: 720px)') : { matches: false };
+
 const Game = {
   canvas: null,
   ctx: null,
@@ -11,10 +18,12 @@ const Game = {
   fps: 60,
   fade: 0,
   scale: 1,
+  view: VIEW_WIDE,
 
   setScene(s) {
     if (this.scene && this.scene.exit) this.scene.exit();
     this.scene = s;
+    if (this.pickView() !== this.view) this.resize();
     // 一時停止で小さくした BGM は、画面が変わったら戻す
     if (Sound.duck !== 1) { Sound.duck = 1; Sound.applyVolume(); }
     this.fade = 1;
@@ -37,37 +46,53 @@ const Game = {
 
   draw() {
     const ctx = this.ctx;
-    ctx.setTransform(this.scale, 0, 0, this.scale, 0, 0);
+    this.applyView(ctx);
     ctx.globalAlpha = 1;
     ctx.globalCompositeOperation = 'source-over';
     this.scene.draw(ctx);
     Party.draw(ctx);
     if (this.fade > 0) {
-      ctx.setTransform(this.scale, 0, 0, this.scale, 0, 0);
+      this.applyView(ctx);
       ctx.fillStyle = `rgba(0,0,0,${this.fade})`;
-      ctx.fillRect(0, 0, SCREEN_W, SCREEN_H);
+      ctx.fillRect(this.view.x, this.view.y, this.view.w, this.view.h);
     }
   },
 
+  // 論理座標で描けるようにする（映す範囲の左上がキャンバスの左上に来る）
+  applyView(ctx) {
+    const s = this.scale, v = this.view;
+    ctx.setTransform(s, 0, 0, s, -v.x * s, -v.y * s);
+  },
+  pickView() { return this.scene instanceof GameScene && TALL_PHONE.matches ? VIEW_TALL : VIEW_WIDE; },
+
   resize() {
+    const v = this.pickView(), tall = v === VIEW_TALL;
+    document.body.classList.toggle('tall-play', tall);
+    if (v !== this.view) {
+      this.view = v;
+      if (this.scene instanceof GameScene) Input.setTouchButtons(touchButtons());
+    }
     const wrap = this.canvas.parentElement;
     const availW = wrap.clientWidth, availH = wrap.clientHeight;
-    const s = Math.min(availW / SCREEN_W, availH / SCREEN_H);
-    const cssW = Math.floor(SCREEN_W * s), cssH = Math.floor(SCREEN_H * s);
+    const s = Math.min(availW / v.w, availH / v.h);
+    const cssW = Math.floor(v.w * s), cssH = Math.floor(v.h * s);
     this.canvas.style.width = cssW + 'px';
     this.canvas.style.height = cssH + 'px';
+    // 縦持ち：上に寄せて、余りは下に（指でなぞる場所）。左上の隠しボタン（高さ32px）には、余りがあればかからないように下げる
+    this.canvas.style.marginTop = tall ? `${clamp(availH - cssH, 0, 32)}px` : '';
     const dpr = Math.min(window.devicePixelRatio || 1, 2);
     const k = Math.min(s * dpr, 2.5);
-    this.canvas.width = Math.round(SCREEN_W * k);
-    this.canvas.height = Math.round(SCREEN_H * k);
-    this.scale = this.canvas.width / SCREEN_W;
+    this.canvas.width = Math.round(v.w * k);
+    this.canvas.height = Math.round(v.h * k);
+    this.scale = this.canvas.width / v.w;
   },
 };
 
-// 全画面にして、できたら横向きに固定する（使えない端末では、そのまま始める）
+// 全画面にして、できたら向きを固定する（縦に持っていれば縦、そうでなければ横。使えない端末では、そのまま始める）
 function goFullscreen() {
+  const dir = TALL_PHONE.matches ? 'portrait' : 'landscape'; // 全画面にする前の持ち方を見る
   new Promise(ok => ok(document.documentElement.requestFullscreen({ navigationUI: 'hide' })))
-    .then(() => screen.orientation.lock('landscape'))
+    .then(() => screen.orientation.lock(dir))
     .catch(() => { /* 何もしない */ });
 }
 

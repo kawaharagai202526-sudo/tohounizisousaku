@@ -176,6 +176,26 @@ function wrapText(ctx, text, maxW) {
   return lines;
 }
 
+// 長い行を、文の切れ目（、。……）で折り返す。幅の 45% より後ろに切れ目がなければ、文字の単位で折り返す（wrapText）
+function wrapSentence(ctx, text, maxW) {
+  const out = [];
+  for (let s of text.split('\n')) {
+    while (wrapText(ctx, s, maxW).length > 1) {
+      let cut = 0;
+      for (let i = 1; i < s.length; i++) {
+        const w = ctx.measureText(s.slice(0, i)).width;
+        if (w > maxW) break;
+        if (w > maxW * 0.45 && '、。…'.includes(s[i - 1]) && !NO_LINE_START.includes(s[i])) cut = i;
+      }
+      if (!cut) cut = wrapText(ctx, s, maxW)[0].length;
+      out.push(s.slice(0, cut));
+      s = s.slice(cut);
+    }
+    out.push(s);
+  }
+  return out;
+}
+
 // 縁取り付きテキスト
 // maxW：この幅より長いときは横にちぢめる（なければそのまま）
 function strokeText(ctx, text, x, y, fill = '#fff', stroke = 'rgba(0,0,0,0.85)', lw = 3, maxW) {

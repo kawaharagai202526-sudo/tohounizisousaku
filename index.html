@@ -101,8 +101,11 @@
   }
   @media (orientation: portrait) and (max-width: 720px) {
     body { padding-inline: 0; } /* 縦持ちは左右の余白をなくして、画面を少しでも大きく */
-    #hint { display: block; padding-inline: 12px; }
+    #hint { display: block; padding-inline: 12px; text-wrap: balance; }
   }
+  /* 縦持ちのスマホで遊んでいるあいだ：弾幕を幅いっぱいに。情報欄とボタンは弾幕の下（js/main.js の VIEW_TALL） */
+  body.tall-play #wrap { align-items: flex-start; padding-block: 0; }
+  body.tall-play #hint { display: none; }
 
   /* ---------- フィードバックの画面のボタン（js/menus.js の FeedbackScene がキャンバスの上に重ねる） ---------- */
   #feedbackUI {
@@ -404,7 +407,7 @@
   </button>
   <button id="startFull" type="button" hidden>全画面ではじめる</button>
 </main>
-<p id="hint">横向きにすると大きな画面で遊べます。画面の外の余白をなぞっても動かせます。右側のボタンでボム・低速。</p>
+<p id="hint">縦でも横でも遊べます。なぞって移動、右のボタンでボム・低速。画面の外の余白をなぞっても動かせます。</p>
 <script src="js/util.js"></script>
 <script src="js/images.js"></script>
 <script src="js/input.js"></script>
