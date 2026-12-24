@@ -723,7 +723,7 @@ class ManualScene {
     ctx.font = `12px ${FONT_JP}`;
     ctx.fillStyle = 'rgba(220,210,255,0.8)';
     const last = this.page === MANUAL_PAGES.length - 1;
-    ctx.fillText(Input.isTouch ? (last ? 'タップで戻る' : 'タップで次のページ') : `←→：ページ　Z：${last ? '戻る' : '次へ'}　X：戻る`, SCREEN_W / 2, 462);
+    ctx.fillText(Input.isTouch ? `${last ? 'タップで戻る' : 'タップで次のページ'}${this.page ? '　左がわをタップで前のページ' : ''}` : `←→：ページ　Z：${last ? '戻る' : '次へ'}　X：戻る`, SCREEN_W / 2, 462);
     drawBackButton(ctx);
   }
   drawStory(ctx) {
@@ -732,7 +732,7 @@ class ManualScene {
     ctx.fillStyle = '#ece6ff';
     let y = 122;
     for (const para of INTRO_TEXT) {
-      for (const ln of wrapText(ctx, para, 250)) { ctx.fillText(ln, 40, y); y += 20; }
+      for (const ln of wrapPhrase(ctx, para, 250)) { ctx.fillText(ln, 40, y); y += 20; }
       y += 6;
     }
     this.head(ctx, '操作', 330, 96);
@@ -775,7 +775,7 @@ class ManualScene {
     this.head(ctx, '霊力', 330, 96);
     ctx.font = `13px ${FONT_JP}`;
     ctx.fillStyle = '#ece6ff';
-    ['1.00 ごとに、いっしょに撃つ玉が増える（4 つまで）。', '最大になった瞬間、画面の弾が消える。', '被弾すると 0.50 下がる。'].forEach((s, i) => ctx.fillText(s, 330, 122 + i * 20, 292));
+    ['1.00 ごとに、いっしょに撃つ玉が増える（4 つまで）。', '最大になった瞬間、画面の弾が消える。', '被弾すると 0.50 下がる（1.00 までは残る）。'].forEach((s, i) => ctx.fillText(s, 330, 122 + i * 20, 292));
     this.head(ctx, '高速と低速', 330, 200);
     const kinds = PLAYER_IDS.flatMap(id => PLAYER_TYPES[id].shotDesc.map((s, k) => [k ? '' : CHARA_INFO[id].name, s]));
     this.rows(ctx, kinds, 330, 226, 20, 74, 12);
@@ -1039,7 +1039,8 @@ class ResultScene {
     this.g = g;
     this.kind = kind;
     this.frame = 0;
-    this.newRecord = g.saveHiScore();
+    g.saveHiScore();
+    this.newRecord = !!g.newRecord;
     // 下に出す項目（2.24.0）。プラクティス（本編の面）は面の選びなおしもできる。エキストラをクリアしたときは「タイトルへ」を選んでおく
     const retry = { id: 'retry', label: 'もう一度' }, stage = { id: 'stage', label: '面を選びなおす' }, title = { id: 'title', label: 'タイトルへ' };
     this.items = kind === 'clear' ? [title] : g.practice && !g.extra ? [retry, stage, title] : [retry, title];

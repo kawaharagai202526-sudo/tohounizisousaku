@@ -2410,20 +2410,20 @@ test('2.25.0：耐久スペルは「耐久」と残り時間の帯を出す（�
   assert(r.msg.includes('Bomb Up!!') && !r.msg.includes('Spell Card Get'), `文字: ${r.msg}`);
 });
 
-test('2.25.0：方違えの説明は、エキストラのボス戦が始まる前に弾のないところで出る（祟りはたまらない・Z で飛ばせる・1回だけ）', async ({ page }) => {
+test('2.25.0：方違えの説明は、エキストラのボス戦が始まる前に弾のないところで出る（祟りはたまらない・Z は1.5秒たってから・指では飛ばない・1回だけ）', async ({ page }) => {
   const r = await page.evaluate(() => {
     const go = skip => {
       Game.setScene(new GameScene({ difficulty: EXTRA_DIFF, character: 'reimu', stage: 0, extra: true, seed: 3 })); G.cheat = true; T.step(30, 30); G.skipToBoss();
       let i = 0; while (!(G.kyou && G.kyou.demo) && i++ < 9000) { if (G.dialogue && G.dialogue.lineFrame > 20) Input.just.shot = true; T.step(1, 90); }
-      let n = 0, meter = 0, bullets = 0;
-      while (G.kyou.demo && n < 600) { if (skip && n === 60) Input.just.shot = true; G.player.y = 200 + (n % 40) * -2; T.step(1, 30); if (G.kyou.demo) meter = Math.max(meter, G.kyou.meter); bullets = Math.max(bullets, G.bullets.list.length); n++; }
-      const hp = G.boss.hp; T.step(120, 60);
-      return { n, meter, bullets, started: !!G.bossPhases, hp: hp > 0 };
+      let n = 0, meter = 0, bullets = 0, next = true;
+      while (G.kyou.demo && n < 600) { if (skip === 'key' && (n === 60 || n === 110)) Input.just.shot = true; if (skip === 'tap' && n % 10 === 0) Input.tapQueue.push({ x: 200, y: 300 }); next = next && G.kyou.next === 2; G.player.y = 200 + (n % 40) * -2; T.step(1, 30); if (G.kyou.demo) meter = Math.max(meter, G.kyou.meter); bullets = Math.max(bullets, G.bullets.list.length); n++; }
+      const after = G.kyou && G.kyou.next === null, hp = G.boss.hp; T.step(120, 60);
+      return { n, meter, bullets, next, after, started: !!G.bossPhases, hp: hp > 0 };
     };
-    return [go(false), go(true)];
+    return [go(false), go('key'), go('tap')];
   });
-  assert(r.every(x => x.meter === 0 && x.bullets === 0 && x.started && x.hp), `説明: ${JSON.stringify(r)}`);
-  assert(r[0].n >= 200 && r[0].n <= 215 && r[1].n <= 65, `長さ: ${JSON.stringify(r)}`);
+  assert(r.every(x => x.meter === 0 && x.bullets === 0 && x.next && x.after && x.started && x.hp), `説明: ${JSON.stringify(r)}`);
+  assert(r[0].n >= 200 && r[0].n <= 215 && r[1].n >= 105 && r[1].n <= 115 && r[2].n >= 200, `長さ: ${JSON.stringify(r)}`);
 });
 
 test('2.25.0：開始の板が出ているあいだはタイトルの項目を出さない・開始に押したキーでゲームが始まらない', async ({ page }) => {
@@ -2455,6 +2455,81 @@ test('2.25.0：茶と煤の弾には明るいふちが付く（大きさ・当�
     return out;
   });
   assert(r.edge === 'brown,soot' && r.rim === 'true,true' && r.cov === '0,0.35,1', JSON.stringify(r));
+});
+
+test('2.26.0：ハイスコアは今までどおり保存し、「更新！」は表示していたハイスコアをこえたときだけ', async ({ page }) => {
+  const r = await page.evaluate(() => {
+    const out = [];
+    for (const [saved, score] of [[0, 900000], [0, 1000000], [0, 1200000], [3000000, 3000000], [3000000, 3000010], [3000000, 5]]) {
+      Store.set('hi_1_reimu', saved);
+      Game.setScene(new GameScene({ difficulty: 1, character: 'reimu', stage: 0, seed: 1 })); G.score = score;
+      const res = new ResultScene(G, 'gameover');
+      out.push([Store.get('hi_1_reimu', 0) === Math.max(saved, score), res.newRecord].join());
+    }
+    return out.join(' ');
+  });
+  assert(r === 'true,false true,false true,true true,false true,true true,false', r);
+});
+
+test('2.26.0：「あきらめる」は一度たしかめる（はじめは「いいえ」。続けて決定しても終わらない・ボムで戻る）', async ({ page }) => {
+  const r = await page.evaluate(() => {
+    const press = a => { Input.just[a] = true; T.step(1); T.step(1); T.step(16); };
+    Game.setScene(new GameScene({ difficulty: 1, character: 'reimu', stage: 0, seed: 1 })); T.step(30);
+    G.onOutOfLives(); T.step(60);
+    const g = G, s = () => [Game.scene === g, !!(g.continueMenu && g.continueMenu.ask), g.continueMenu && g.continueMenu.sel].join(), out = [];
+    press('down'); press('shot'); out.push(s());
+    press('shot'); out.push(s());
+    press('shot'); press('bomb'); out.push(s());
+    press('shot'); press('up'); press('shot'); T.step(60); out.push(Game.scene === g && !!g.continueMenu);
+    // 「コンティニューする」は今までどおり、たずねずに続く
+    Game.setScene(new GameScene({ difficulty: 1, character: 'reimu', stage: 0, seed: 1 })); T.step(30); G.onOutOfLives(); T.step(60); press('shot');
+    out.push(G.continues, !!G.continueMenu);
+    return out.join(' ');
+  });
+  assert(r === 'true,true,1 true,false,1 true,false,1 false 1 false', r);
+});
+
+test('2.26.0：霊力は被弾しても 1.00 より下がらない・練習の被弾ではアイテムを散らさない・記録の数は有限だけ', async ({ page }) => {
+  const r = await page.evaluate(() => {
+    const lose = pw => { Game.setScene(new GameScene({ difficulty: 1, character: 'reimu', stage: 0, seed: 1 })); T.step(30); G.power = pw; G.items.list ? G.items.list.length = 0 : 0; G.onPlayerDeath(); return G.power; };
+    const out = [400, 150, 120, 100].map(lose).join();
+    const nums = [NaN, Infinity, -Infinity, 3].map(n => Store.sameKind(n, 0)).join();
+    return { out, nums };
+  });
+  assert(r.out === '350,100,100,100' && r.nums === 'false,false,false,true', JSON.stringify(r));
+});
+
+test('2.26.0：守符「家守の夜回り」は、通り道を先に知らせ、Easy・Normal では体当たりがない（次の攻撃では戻る）', async ({ page }) => {
+  const r = await page.evaluate(() => {
+    const out = [];
+    for (const diff of [0, 1, 2, 3]) {
+      startBossTest({ boss: 'kuraishiro', phase: 2, diff }); G.cheat = true;
+      let i = 0; while (!(G.spell && G.lasers.some(l => l.dur === 0)) && i++ < 900) T.step(1, 90);
+      T.step(20, 30);
+      const b = G.boss;
+      // 予告の線は当たらない。ボスが下のふちへ来る前に、下のふちの線が出ている
+      let warned = 0, hits = false, low = 0;
+      for (let f = 0; f < 500; f++) { T.step(1, 90); const bottom = G.lasers.some(l => l.dur === 0 && l.y > FIELD_H - 40 && Math.abs(Math.sin(l.angle)) < 0.01); hits = hits || G.lasers.some(l => l.dur === 0 && l.on && l.hits(l.x + 5, l.y, 2)); if (bottom && b.y < FIELD_H - 60) warned++; if (b.y > FIELD_H - 40) low++; }
+      out.push([diff, !!b.noBody, warned >= 30, hits, low > 20].join());
+      b.hp = 0; T.step(200, 60); if (G.boss && G.boss.phase && G.boss.noBody) out.push('体当たりが戻らない');
+    }
+    return out.join(' ');
+  });
+  assert(r === '0,true,true,false,true 1,true,true,false,true 2,false,true,false,true 3,false,true,false,true', r);
+});
+
+test('2.26.0：会話の折り返しは言葉の切れ目（どの台詞も3行まで・文字は1つも変わらない）', async ({ page }) => {
+  const r = await page.evaluate(() => {
+    const ctx = document.createElement('canvas').getContext('2d'); ctx.font = `15px ${FONT_JP}`;
+    const texts = new Set(), bad = [];
+    const walk = o => { if (Array.isArray(o)) { if (o.length === 3 && typeof o[2] === 'string' && CHARA_INFO[o[0]]) texts.add(o[2]); else o.forEach(walk); } else if (o && typeof o === 'object') Object.values(o).forEach(walk); };
+    walk(STORY);
+    for (const t of texts) { const w = wrapPhrase(ctx, t, FIELD_W - 28 - 32); if (w.length > 3 || w.join('') !== t.replace(/\n/g, '') || w.some(l => ctx.measureText(l).width > FIELD_W - 28 - 16)) bad.push(t); }
+    const one = wrapPhrase(ctx, '勝手になんて言わないで！ やっといいお家が見つかって、家鳴も栂尾も喜んでたのに、邪魔するなんてひどい！', FIELD_W - 60);
+    return { n: texts.size, bad, one, long: wrapPhrase(ctx, 'あ'.repeat(60), 200).length > 1 };
+  });
+  assert(r.n > 150 && !r.bad.length && r.long, JSON.stringify(r));
+  assert(!r.one.some(l => /^(る|つかって|するなんて)/.test(l)), `語の途中で切れている: ${r.one.join(' / ')}`);
 });
 
 test('1ファイル版が最新', async () => {

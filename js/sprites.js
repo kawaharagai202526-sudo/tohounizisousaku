@@ -21,6 +21,8 @@ const BCOL = {
   brown: { rim: '#b27a42', core: '#fff0d8' },
   soot: { rim: '#8c8498', core: '#16121c' },
 };
+// 形によって色を変えるもの。煤の小弾は、芯が黒いと暗い背景では中が空の輪（消えかけの飾り）に見えるので、芯を明るい灰にする（2.26.0。大きな煤の玉は黒い煙のまま）
+const BCOL_BY_TYPE = { 'small:soot': { rim: '#8c8498', core: '#e2dcee' } };
 const BCOLOR_NAMES = Object.keys(BCOL);
 
 function hexA(hex, a) {
@@ -416,7 +418,7 @@ function getBulletSprite(type, color) {
     else {
       x.scale(SPR, SPR);
       x.translate(def.size / 2, def.size / 2);
-      def.draw(x, BCOL[color] || BCOL.white);
+      def.draw(x, BCOL_BY_TYPE[`${type}:${color}`] || BCOL[color] || BCOL.white);
       if (!def.additive) {
         if (BULLET_EDGE_LIGHT[color]) addBulletEdge(c, BULLET_EDGE_LIGHT[color]);
         addBulletEdge(c);

@@ -22,6 +22,7 @@ const Settings = { lives: clamp(Math.round(Store.get('lives', 3)), 0, 5), bullet
 const PRACTICE_POWER = [100, 250, 400, 400, 400, 400]; // プラクティス開始時の霊力（面ごと）
 const EXTRA_POWER = 400;                               // エキストラステージ開始時の霊力
 const REVENGE_KINDS = new Set(['fairy', 'foot', 'kedama', 'hand', 'handEye', 'bug', 'bigfairy']);
+const HISCORE_START = 1000000;                         // 記録がないときに出しておくハイスコア
 const MSG_FADE = 20;                                   // 画面のまん中の文字が消えるまでのフレーム数
 const MAX_CONTINUES = 3;                               // コンティニューできる回数（2.14.0 でユーザーの指定「上限は３回」）
 
@@ -196,7 +197,7 @@ class GameScene {
     this.extraUnlockedNow = false;            // このプレイでエキストラステージが遊べるようになったか
     this.score = 0;
     this.hiKey = `hi_${DIFF}_${this.charId}`;
-    this.hiScore = Math.max(Store.get(this.hiKey, 0), 1000000);
+    this.hiScore = Math.max(Store.get(this.hiKey, 0), HISCORE_START);
     this.initialLives = this.spellPractice ? 0 : Settings.lives;
     this.lives = this.initialLives;
     this.bombs = this.spellPractice ? 0 : 3;
@@ -326,6 +327,7 @@ class GameScene {
     const boss = this.spawnStageBoss(meta.id, { x: FIELD_W / 2, y: -50 });
     yield* boss.moveTo(FIELD_W / 2, 100, 30);
     yield* this.fight(boss, meta.phases);
+    this.kyou = null; // 取得のあとに、祟りの弾で被弾しないように
     yield 50; // 「Get Spell Card Bonus!!」を見せてから
     this.endSpellPractice();
   }
@@ -357,6 +359,7 @@ class GameScene {
     this.bullets.cancelAll(true);
     for (const it of this.items) it.auto = true;
     yield 60;
+    for (const m of this.messages) m.frame = Math.max(m.frame, m.life - MSG_FADE); // 「Stage Clear!!」と重ならないように
     const bonus = this.stageNo * 1000000 + this.power * 1000 + this.graze * 500;
     this.score += bonus;
     this.clearInfo = { bonus, frame: 0 };
@@ -395,12 +398,15 @@ class GameScene {
   }
 
   // ハイスコアを保存する（キーを使ったプレイ・コンティニューしたプレイ・プラクティス・ちょこっとプレイは保存しない）。更新したら true
+  // newRecord：画面に出ていたハイスコア（記録がないときは HISCORE_START）をこえたか。「ハイスコア更新！」はこのときだけ出す
   saveHiScore() {
     if (this.hiscoreSaved !== null) return this.hiscoreSaved;
+    const prev = Store.get(this.hiKey, 0);
     const ok = !this.practice && !this.chokotto && !this.cheat && !this.usedKeys && this.continues === 0
-      && this.score > 0 && this.score >= Store.get(this.hiKey, 0);
+      && this.score > 0 && this.score >= prev;
     if (ok) Store.set(this.hiKey, Math.floor(this.score));
     this.hiscoreSaved = ok;
+    this.newRecord = ok && this.score > Math.max(prev, HISCORE_START);
     return ok;
   }
 
@@ -530,7 +536,7 @@ class GameScene {
       if (dist2(e.x, e.y, p.x, p.y) < r * r) { p.hit(this); return; }
     }
     const b = this.boss;
-    if (b && b.alive && this.bossPhases && dist2(b.x, b.y, p.x, p.y) < (14 + hr) * (14 + hr)) p.hit(this);
+    if (b && b.alive && !b.noBody && this.bossPhases && dist2(b.x, b.y, p.x, p.y) < (14 + hr) * (14 + hr)) p.hit(this);
   }
 
   addGraze(x, y) {
@@ -658,11 +664,12 @@ class GameScene {
     if (!Cheats.on.noLoss) this.lives--; // キー「C」：残機が減らない
     this.spellFailed = true;
     this.bombs = this.spellPractice ? 0 : 3;
-    const lost = Math.min(this.power, 50);
-    this.power -= lost;
+    // 霊力は 0.50 下がる。ただし、はじめの 1.00 よりは下げない（いっしょに撃つ玉がなくなると、立て直せない。2.26.0）
+    this.power -= clamp(this.power - 100, 0, 50);
     this.bullets.cancelAll(false);
     this.clearLasers();
     this.shake = 16;
+    if (this.spellPractice) return; // 練習はここで終わるので、アイテムは散らさない
     for (let i = 0; i < 7; i++) {
       const it = spawnItem(i === 3 && this.lives < 0 ? 'full' : 'power', x + frand(-16, 16), Math.min(y, FIELD_H - 60));
       it.vy = -frand(4, 6);
@@ -686,24 +693,25 @@ class GameScene {
     if (Input.pressed('up') || Input.pressed('down')) { m.sel = 1 - m.sel; Sound.se('cursor'); }
     const tap = fieldMenuTap(2);
     if (tap >= 0) m.sel = tap;
+    if (m.ask && Input.pressed('bomb')) { m.ask = false; m.sel = 1; Sound.se('cancel'); return; }
     if (Input.pressed('shot') || tap >= 0) {
       Sound.se('ok');
-      if (m.sel === 0) {
-        Input.dropMove();
-        this.continues++;
-        this.score = this.continues;
-        this.lives = this.initialLives;
-        this.bombs = 3;
-        this.continueMenu = null;
-        const p = this.player;
-        p.state = 'respawn';
-        p.timer = 40;
-        p.x = FIELD_W / 2;
-        p.y = FIELD_H + 30;
-        p.invuln = 220;
-      } else {
-        this.finish('gameover');
-      }
+      // 「あきらめる」は一度たしかめる。「いいえ」を同じ場所（下）に置き、続けて押しても終わらないようにする
+      if (!m.ask && m.sel === 1) { m.ask = true; m.frame = 20; return; }
+      if (m.ask && m.sel === 1) { m.ask = false; m.frame = 20; return; }
+      if (m.ask) { this.finish('gameover'); return; }
+      Input.dropMove();
+      this.continues++;
+      this.score = this.continues;
+      this.lives = this.initialLives;
+      this.bombs = 3;
+      this.continueMenu = null;
+      const p = this.player;
+      p.state = 'respawn';
+      p.timer = 40;
+      p.x = FIELD_W / 2;
+      p.y = FIELD_H + 30;
+      p.invuln = 220;
     }
   }
 
@@ -838,6 +846,7 @@ class GameScene {
     const spell = ph.type === 'spell';
     boss.hp = boss.maxHp = Math.round((ph.hp ?? 1000) * dv(0.75, 0.9, 1.05, 1.15) * (this.stage.hpScale || 1) * BOSS_HP_SCALE[spell ? 'spell' : 'non']);
     boss.phase = ph;
+    boss.noBody = false; // 体当たりなしの攻撃（2面 守符）が終わったら戻す
     boss.timer = Math.round((ph.time ?? 30) * 60);
     const totalTime = boss.timer;
     boss.untouchable = !!ph.survival;
@@ -942,7 +951,7 @@ class GameScene {
     Sound.se('bossdie');
     Fx.bossExplosion(boss.x, boss.y, boss.circleColor);
     this.shake = 40;
-    this.flash = { color: '255,255,255', a: 0.9 };
+    this.flash = { color: '255,255,255', a: 0.6 }; // 倒したボスと爆発が見えるくらい（2.25.x は 0.9 で真っ白）
     dropItems(boss.x, boss.y, boss.def.finalDrops || { power: 10, point: 14, bigpower: 1 });
     this.score += 1000000;
     boss.alive = false;
@@ -1022,7 +1031,11 @@ class GameScene {
       const m = this.practiceEnd;
       drawFieldMenu(ctx, m.title, m.items.map(it => it.label), m.sel, m.sub);
     }
-    if (this.continueMenu) drawFieldMenu(ctx, '満身創痍', ['コンティニューする', 'あきらめる'], this.continueMenu.sel, `コンティニューはあと ${MAX_CONTINUES - this.continues} 回`);
+    if (this.continueMenu) {
+      const m = this.continueMenu;
+      if (m.ask) drawFieldMenu(ctx, 'ここであきらめますか？', ['はい', 'いいえ'], m.sel, 'いまのプレイはここで終わります');
+      else drawFieldMenu(ctx, '満身創痍', ['コンティニューする', 'あきらめる'], m.sel, `コンティニューはあと ${MAX_CONTINUES - this.continues} 回`);
+    }
     ctx.restore();
     drawSidePanel(ctx, this);
   }

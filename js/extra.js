@@ -28,17 +28,19 @@ function setKyou(g, dir, o = {}) {
   Object.assign(g.kyou, { dir, next: o.next ?? null, power: o.power ?? 1 });
 }
 // 初めて凶方が出るときの説明（1回のプレイで1回だけ）。
-// ボス戦が始まる前の、弾のないところで見せる（2.25.0。前は弾が飛んでいるあいだに出ていて読めなかった）。Z で飛ばせる
+// ボス戦が始まる前の、弾のないところで見せる（2.25.0。前は弾が飛んでいるあいだに出ていて読めなかった）。
+// 会話を送っていた Z の連打や、動かすために置いた指で消えないように、Z は 1.5 秒たってから、指では飛ばせない（2.26.0）
 const KYOU_HELP_FRAMES = 210;
 function* kyouHelp(g) {
   if (g.kyouHelped) return;
   g.kyouHelped = true;
-  setKyou(g, 'boss');
+  setKyou(g, 'boss', { next: 2 }); // 金（次の凶方）は、説明のあいだだけの見本
   g.kyou.demo = true; // 見せるだけ（祟りはたまらない）
   const m = g.msg('方違え', '#ffb070', ['赤く光る方角（凶方）へ動くと、祟りの弾が来る', '左下の方位盤：赤＝いまの凶方　金＝次の凶方'], KYOU_HELP_FRAMES);
-  for (let f = 0; f < KYOU_HELP_FRAMES && !(f > 30 && (Input.pressed('shot') || Input.anyTap())); f++) yield;
+  for (let f = 0; f < KYOU_HELP_FRAMES && !(f > 90 && Input.pressed('shot')); f++) yield;
   m.frame = Math.max(m.frame, m.life - MSG_FADE);
   g.kyou.demo = false;
+  g.kyou.next = null;
 }
 
 // いまの凶方（八方の番号。'all' は -1、なしは null）
@@ -132,12 +134,18 @@ function drawKyouDial(ctx, g) {
   if (!k || (k.cur === null && k.next === null)) return;
   const cx = 30, cy = FIELD_H - 32, r = 21;
   const blink = 0.5 + 0.5 * Math.sin(g.frame * 0.2);
-  // 凶方へ動いて祟りがたまるあいだは、自機のまわりにも凶方の向きを細い弧で出す（方位盤を見なくても分かるように）
-  if (k.cur !== null && k.meter > 0.04 && g.player.state === 'normal') {
-    const p = g.player, a = k.cur === -1 ? 0 : dirAngle(k.cur), half = k.cur === -1 ? Math.PI : 0.5;
-    ctx.strokeStyle = `rgba(255,96,50,${0.3 + 0.55 * k.meter})`;
-    ctx.lineWidth = 2;
-    ctx.beginPath(); ctx.arc(p.x, p.y, 34, a - half, a + half); ctx.stroke();
+  // 自機のまわりにも、凶方（赤）と次の凶方（金）の向きを細い弧で出す（方位盤を見なくても分かるように。2.26.0 からはいつも出す）。
+  // ふだんはうすく、祟りがたまるほど濃く・太くなる
+  if (g.player.state === 'normal' && !g.dialogue) {
+    const p = g.player;
+    const arc = (i, col, w, half) => {
+      const a = i === -1 ? 0 : dirAngle(i), hh = i === -1 ? Math.PI : half;
+      ctx.strokeStyle = col;
+      ctx.lineWidth = w;
+      ctx.beginPath(); ctx.arc(p.x, p.y, 46, a - hh, a + hh); ctx.stroke(); // いっしょに撃つ玉（半径 34 くらい）の外側
+    };
+    if (k.next !== null && k.next !== k.cur && k.cur !== -1) arc(k.next, `rgba(255,220,120,${0.26 + 0.24 * blink})`, 1.5, 0.26);
+    if (k.cur !== null) arc(k.cur, `rgba(255,96,50,${0.45 + 0.5 * k.meter})`, 2 + 1.5 * k.meter, 0.36);
   }
   ctx.save();
   ctx.globalAlpha = dist(g.player.x, g.player.y, cx, cy) < 70 ? 0.3 : 0.92;

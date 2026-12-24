@@ -87,7 +87,7 @@ const Fx = {
           ctx.font = `bold ${p.size || 11}px ${/^[0-9]+$/.test(p.text) ? FONT_NUM : /[^\x20-\x7e]/.test(p.text) ? FONT_JP : FONT_EN}`;
           ctx.textAlign = 'center';
           ctx.textBaseline = 'middle';
-          strokeText(ctx, p.text, p.x, p.y, p.color, 'rgba(0,0,0,0.7)', 2.5);
+          strokeText(ctx, p.text, p.x, p.y, p.color, p.stroke || 'rgba(0,0,0,0.7)', 2.5);
           break;
         }
         case 'petal': {
@@ -198,6 +198,11 @@ const Fx = {
     this.spark(x, y, 'rgba(255,200,240,0.9)', 30, 7, 40);
   },
 };
+
+// 数え歌の言葉（6面）：画面のまん中に大きく、うすく出す。敵の弾より下（層1）なので、弾は隠れない
+function countWord(text, life) {
+  Fx.add({ type: 'text', x: FIELD_W / 2, y: 196, vx: 0, vy: -0.12, drag: 1, text, color: 'rgba(255,214,230,0.62)', stroke: 'rgba(60,10,40,0.5)', size: 40, life, layer: 1 });
+}
 
 // flash の絵（色ごとに1回だけ描いて使い回す。毎フレーム グラデーションを作るより軽い。見た目は同じ）
 const flashSprites = new Map();

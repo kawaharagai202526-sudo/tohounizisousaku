@@ -94,7 +94,7 @@ class Dialogue {
     else { drawChar(this.left, 84, this.alphaL, false); drawChar(this.right, 300, this.alphaR, true); }
 
     const bx = 14, by = 350, bw = FIELD_W - 28, bh = 86;
-    ctx.fillStyle = 'rgba(8,6,24,0.8)';
+    ctx.fillStyle = 'rgba(8,6,24,0.88)'; // 後ろの自機やアイテムが、文に重なって見えないくらい
     ctx.fillRect(bx, by, bw, bh);
     ctx.strokeStyle = 'rgba(210,190,140,0.7)';
     ctx.lineWidth = 1;
@@ -114,9 +114,14 @@ class Dialogue {
     }
     ctx.font = `15px ${FONT_JP}`;
     ctx.fillStyle = this.who ? '#f4f0ff' : '#e8d8b0';
-    const shown = this.text.slice(0, Math.floor(this.chars));
-    const lines = wrapText(ctx, shown, bw - 30);
-    lines.slice(0, 3).forEach((ln, i) => ctx.fillText(ln, bx + 14, by + 28 + i * 20));
+    // 折り返しは文の全体で1回だけ決める（出てくる途中の文で決めると、語が次の行へ飛ぶ）
+    if (this.wrapped !== this.text) { this.wrapped = this.text; this.wrap = wrapPhrase(ctx, this.text, bw - 32); }
+    let left = Math.floor(this.chars);
+    const three = this.wrap.length > 2;
+    this.wrap.slice(0, 3).forEach((ln, i) => {
+      if (left > 0) ctx.fillText(ln.slice(0, left), bx + 14, by + (three ? 26 : 28) + i * (three ? 18 : 20));
+      left -= ln.length;
+    });
     if (this.chars >= this.text.length) {
       ctx.fillStyle = `rgba(255,230,160,${0.5 + 0.5 * Math.sin(t * 0.2)})`;
       ctx.beginPath();

@@ -97,15 +97,27 @@ const KURAISHIRO_PHASES = [
         return [m, FIELD_H - m - d, 0];
       };
       yield* b.moveTo(m, m, 50);
-      let d = 0;
       const speed = dv(3.0, 3.4, 3.8, 4.2);
+      const step = f => speed * (DIFF >= 2 && Math.floor(f * speed / per) % 2 === 1 ? -1 : 1);
+      // 通り道の予告（2.26.0）：ボスの 1 秒先を明かりが走り、これから通る端に線が出る。画面の下（自機のいるところ）も通るため
+      const LEAD = 60, sides = [[m, m, 0, W], [FIELD_W - m, m, Math.PI / 2, H], [FIELD_W - m, FIELD_H - m, Math.PI, W], [m, FIELD_H - m, -Math.PI / 2, H]];
+      const sideOf = dd => { dd = ((dd % per) + per) % per; return dd < W ? 0 : dd < W + H ? 1 : dd < W * 2 + H ? 2 : 3; };
+      const warn = i => fireLaser({ x: sides[i][0], y: sides[i][1], angle: sides[i][2], length: sides[i][3], width: 2, warn: Math.round(LEAD + sides[i][3] / speed), dur: 0, color: 'orange', silent: true });
+      let d = 0, ahead = 0, side = 0;
+      warn(0);
+      for (let f = 0; f < LEAD; f++) { ahead += step(f); if (sideOf(ahead) !== side) warn(side = sideOf(ahead)); }
+      // Easy・Normal は体当たりなし（弾だけ見ればよい）。自機のすぐそばでは弾も出さない
+      const gentle = DIFF < 2;
+      b.noBody = gentle;
       for (let f = 0; ; f++) {
         const lap = Math.floor(f * speed / per);
-        const dir = DIFF >= 2 && lap % 2 === 1 ? -1 : 1;
-        d += speed * dir;
+        d += step(f);
+        ahead += step(f + LEAD);
+        if (sideOf(ahead) !== side) warn(side = sideOf(ahead));
         const [x, y, inward] = at(d);
         b.x = x; b.y = y;
-        if (f % dv(12, 10, 8, 7) === 0) {
+        if (f % 3 === 0) { const [ax, ay] = at(ahead); Fx.flash(ax, ay, 'rgba(255,190,90,0.8)', 13, 16, 0, 1); }
+        if (f % dv(12, 10, 8, 7) === 0 && !(gentle && dist(x, y, G.player.x, G.player.y) < 48)) {
           const rows = Math.min(1 + lap, dv(3, 3, 4, 5));
           for (let i = 0; i < rows; i++) {
             fire({ x, y, angle: inward + rand(-0.05, 0.05), speed: 0.9 + i * 0.35, type: 'bug', color: i % 2 ? 'green' : 'yellow', silent: true });

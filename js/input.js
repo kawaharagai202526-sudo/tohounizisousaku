@@ -121,6 +121,7 @@ const Input = {
     this.realTouch = true;
     this.isTouch = true;
     const p = this.toLogical(e);
+    if (g instanceof StaffRollScene && g.done) this.tapQueue.push(p); // エンドロールの終わりの「タップでつづける」は、余白でも効く
     this.pointers.set(e.pointerId, { role: 'move', lx: p.x, ly: p.y });
     // 指の動きはキャンバスで受け取る（onPointerMove・onPointerUp）
     try { this.canvas.setPointerCapture(e.pointerId); } catch (err) { /* 無視 */ }

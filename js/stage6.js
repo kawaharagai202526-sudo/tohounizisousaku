@@ -202,7 +202,7 @@ const ZASHIKI_PHASES = [
       for (;;) {
         const balls = [];
         for (let c = 0; c < 10; c++) {
-          Fx.text(b.x, b.y - 30, COUNT[c], '#ffd0e0', 13, 50);
+          countWord(COUNT[c], dv(36, 32, 28, 24) + 8);
           const a = rand(TAU);
           balls.push(temari(b.x, b.y, Math.cos(a) * sp, Math.sin(a) * sp, { gravity: 0, bounces: 9999, ceiling: true, color: c % 2 ? 'pink' : 'red' }));
           Sound.se('temari');

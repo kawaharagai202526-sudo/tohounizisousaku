@@ -84,7 +84,7 @@ const Store = {
     } catch (e) { return def; }
   },
   // 数・文字・真偽・オブジェクトの形が同じか（null と配列は、オブジェクトとは別のもの）
-  sameKind(x, def) { return typeof x === typeof def && x !== null && Array.isArray(x) === Array.isArray(def); },
+  sameKind(x, def) { return typeof x === typeof def && x !== null && Array.isArray(x) === Array.isArray(def) && (typeof x !== 'number' || Number.isFinite(x)); },
   set(key, value) {
     try { localStorage.setItem(this.prefix + key, JSON.stringify(value)); } catch (e) { /* 保存できなくても続行 */ }
   },
@@ -180,7 +180,7 @@ function wrapText(ctx, text, maxW) {
   return lines;
 }
 
-// 長い行を、文の切れ目（、。……）で折り返す。幅の 45% より後ろに切れ目がなければ、文字の単位で折り返す（wrapText）
+// 長い行を、文の切れ目（、。……）で折り返す。幅の 45% より後ろに切れ目がなければ、言葉の切れ目で折り返す（wrapPhrase）
 function wrapSentence(ctx, text, maxW) {
   const out = [];
   for (let s of text.split('\n')) {
@@ -190,6 +190,43 @@ function wrapSentence(ctx, text, maxW) {
         const w = ctx.measureText(s.slice(0, i)).width;
         if (w > maxW) break;
         if (w > maxW * 0.45 && '、。…'.includes(s[i - 1]) && !NO_LINE_START.includes(s[i])) cut = i;
+      }
+      if (!cut) cut = wrapPhrase(ctx, s, maxW)[0].length;
+      out.push(s.slice(0, cut));
+      s = s.slice(cut);
+    }
+    out.push(s);
+  }
+  return out;
+}
+
+// 会話などの文を、言葉の切れ目で折り返す（「邪魔す／るなんて」のように語の途中で切らない。2.26.0）。
+// ブラウザの語の区切り（Intl.Segmenter）を使い、ひらがなだけの語（助詞・語尾など）と行頭に来ない記号は、前の語につなげる。
+// 切れ目が行の 55% より前にしかないときや、Intl.Segmenter がない古いブラウザでは、文字の単位で折り返す（wrapText）
+const WORD_SEG = typeof Intl !== 'undefined' && Intl.Segmenter ? new Intl.Segmenter('ja', { granularity: 'word' }) : null;
+const WORD_KEEP = ['付喪神', '人里', '座敷様', '座敷わらし', '受け止め', '上がり込', 'かわりない', '家守', '滑沢', '栂尾', '家鳴', '凶方']; // ブラウザが途中で区切ってしまう語
+function phraseCuts(s) {
+  const cuts = [];
+  if (!WORD_SEG) return cuts;
+  const inWord = i => WORD_KEEP.some(w => { for (let a = s.indexOf(w); a >= 0; a = s.indexOf(w, a + 1)) if (i > a && i < a + w.length) return true; return false; });
+  let prev = '';
+  for (const { segment, index } of WORD_SEG.segment(s)) {
+    // 前が句読点・閉じかっこ・空白なら、ひらがなの語の前でも切ってよい
+    const open = /[、。！？!?…」』）・\s]$/.test(prev), glue = /^[ぁ-んー]+$/.test(segment) || NO_LINE_START.includes(segment[0]) || /^[、。！？!?….」』）・\s]/.test(segment);
+    if (index && !/[「『（]$/.test(prev) && (!glue || (open && !NO_LINE_START.includes(segment[0]) && /^[ぁ-ん]/.test(segment))) && !inWord(index)) cuts.push(index);
+    prev = segment;
+  }
+  return cuts;
+}
+function wrapPhrase(ctx, text, maxW) {
+  const out = [];
+  for (let s of text.split('\n')) {
+    while (wrapText(ctx, s, maxW).length > 1) {
+      let cut = 0;
+      for (const i of phraseCuts(s)) {
+        const w = ctx.measureText(s.slice(0, i)).width;
+        if (w > maxW) break;
+        if (w > maxW * 0.55) cut = i;
       }
       if (!cut) cut = wrapText(ctx, s, maxW)[0].length;
       out.push(s.slice(0, cut));
