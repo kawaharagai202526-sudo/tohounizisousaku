@@ -29,6 +29,7 @@
     padding-inline: 16px;
     box-sizing: border-box;
     overflow: hidden;
+    touch-action: none; /* 余白をなぞって自機を動かすとき、ページが動いたり拡大したりしないように */
   }
   #wrap {
     position: relative;
@@ -71,6 +72,25 @@
   #start .en { font-family: "Cormorant Garamond", Georgia, serif; font-style: italic; font-size: 15px; color: var(--ink-dim); }
   #start:hover, #start:focus-visible { background: rgba(40, 24, 90, 0.92); outline: none; }
   #start[hidden] { display: none; }
+  /* 指が主の端末だけに出す、全画面ではじめるボタン（はじめる板の下。板が消えたら一緒に消える） */
+  #startFull {
+    position: absolute;
+    left: 0;
+    right: 0;
+    top: calc(50% + 58px);
+    width: fit-content;
+    margin-inline: auto;
+    padding: 10px 26px;
+    background: rgba(10, 6, 30, 0.88);
+    border: 1px solid rgba(214, 186, 120, 0.7);
+    color: var(--ink);
+    font: inherit;
+    font-size: 15px;
+    letter-spacing: 0.08em;
+    cursor: pointer;
+  }
+  #startFull:hover, #startFull:focus-visible { background: rgba(40, 24, 90, 0.92); outline: none; }
+  #startFull[hidden], #start[hidden] + #startFull { display: none; }
   #hint {
     display: none;
     margin: 0;
@@ -80,8 +100,12 @@
     color: var(--ink-dim);
   }
   @media (orientation: portrait) and (max-width: 720px) {
-    #hint { display: block; }
+    body { padding-inline: 0; } /* 縦持ちは左右の余白をなくして、画面を少しでも大きく */
+    #hint { display: block; padding-inline: 12px; text-wrap: balance; }
   }
+  /* 縦持ちのスマホで遊んでいるあいだ：弾幕を幅いっぱいに。情報欄とボタンは弾幕の下（js/main.js の VIEW_TALL） */
+  body.tall-play #wrap { align-items: flex-start; padding-block: 0; }
+  body.tall-play #hint { display: none; }
 
   /* ---------- フィードバックの画面のボタン（js/menus.js の FeedbackScene がキャンバスの上に重ねる） ---------- */
   #feedbackUI {
@@ -381,8 +405,9 @@
     <span class="ja">クリックしてはじめる</span>
     <span class="en">Click to start (sound on)</span>
   </button>
+  <button id="startFull" type="button" hidden>全画面ではじめる</button>
 </main>
-<p id="hint">横向きにすると大きな画面で遊べます。ドラッグで移動、右側のボタンでボム・低速。</p>
+<p id="hint">縦でも横でも遊べます。なぞって移動、右のボタンでボム・低速。画面の外の余白をなぞっても動かせます。</p>
 <script data-file="js/util.js">
 'use strict';
 // ============================================================
@@ -399,6 +424,8 @@ const TAU = Math.PI * 2;
 const DEG = Math.PI / 180;
 
 const FONT_JP = '"Shippori Mincho", "Yu Mincho", "YuMincho", "Hiragino Mincho ProN", "IPAMincho", "Noto Serif JP", serif';
+// 数字（スコア・残り時間・ボーナスなど）。FONT_EN は小文字の高さの古い字形の数字で、0 が o、1 が ı に見えるため、数字には使わない
+const FONT_NUM = FONT_JP;
 const FONT_EN = '"Cormorant Garamond", "Palatino Linotype", Palatino, Georgia, serif';
 
 function clamp(v, a, b) { return v < a ? a : v > b ? b : v; }
@@ -445,7 +472,7 @@ const GAME_INFO = {
 };
 
 // ゲームの版（package.json の version と同じにする。テストで確かめている）
-const GAME_VERSION = '2.23.0';
+const GAME_VERSION = '2.24.0';
 
 // 難易度 0:Easy 1:Normal 2:Hard 3:Lunatic 4:Extra（エキストラステージだけの難易度。難易度選択には出ない）
 let DIFF = 1;
@@ -558,6 +585,26 @@ function wrapText(ctx, text, maxW) {
     lines.push(line);
   }
   return lines;
+}
+
+// 長い行を、文の切れ目（、。……）で折り返す。幅の 45% より後ろに切れ目がなければ、文字の単位で折り返す（wrapText）
+function wrapSentence(ctx, text, maxW) {
+  const out = [];
+  for (let s of text.split('\n')) {
+    while (wrapText(ctx, s, maxW).length > 1) {
+      let cut = 0;
+      for (let i = 1; i < s.length; i++) {
+        const w = ctx.measureText(s.slice(0, i)).width;
+        if (w > maxW) break;
+        if (w > maxW * 0.45 && '、。…'.includes(s[i - 1]) && !NO_LINE_START.includes(s[i])) cut = i;
+      }
+      if (!cut) cut = wrapText(ctx, s, maxW)[0].length;
+      out.push(s.slice(0, cut));
+      s = s.slice(cut);
+    }
+    out.push(s);
+  }
+  return out;
 }
 
 // 縁取り付きテキスト
@@ -716,11 +763,15 @@ const Input = {
   tapQueue: [],
   isTouch: false,
   realTouch: false,  // 本物のタッチ操作があったか
+  coarse: false,     // 指が主の端末（スマホ・タブレット）
   canvas: null,
   onFirstInput: null,
 
   init(canvas) {
     this.canvas = canvas;
+    // 指が主の端末では、さわる前からタッチの表示（ボタン・案内の言葉）にする
+    this.coarse = typeof matchMedia === 'function' && matchMedia('(pointer: coarse)').matches;
+    this.isTouch = this.coarse;
     // 文字の入力欄と、フィードバックの画面の部品で押したキーは、ゲームの操作に渡さない（Backspace や Z・X・M を打てるように）
     const typing = e => {
       const t = e.target;
@@ -749,6 +800,7 @@ const Input = {
     canvas.addEventListener('pointerup', up);
     canvas.addEventListener('pointercancel', up);
     canvas.addEventListener('contextmenu', e => e.preventDefault());
+    document.body.addEventListener('pointerdown', e => this.onMarginDown(e));
   },
 
   firstInput() {
@@ -757,10 +809,10 @@ const Input = {
   },
 
   toLogical(e) {
-    const r = this.canvas.getBoundingClientRect();
+    const r = this.canvas.getBoundingClientRect(), v = Game.view;
     return {
-      x: (e.clientX - r.left) * SCREEN_W / r.width,
-      y: (e.clientY - r.top) * SCREEN_H / r.height,
+      x: v.x + (e.clientX - r.left) * v.w / r.width,
+      y: v.y + (e.clientY - r.top) * v.h / r.height,
     };
   },
 
@@ -786,6 +838,23 @@ const Input = {
     }
   },
 
+  // ゲーム中は、画面の外の余白をなぞっても自機を動かせる（指で弾が隠れないように）。
+  // 会話送りやメニューの選択はしないので、tapQueue には入れない。マウスでは動かせない
+  onMarginDown(e) {
+    if (e.pointerType === 'mouse' || this.suspended) return;
+    const g = Game.scene, t = e.target;
+    if (!(g instanceof GameScene) || g.paused || g.continueMenu) return;
+    if (t === this.canvas || (t.closest && t.closest('button, a, input, textarea, select, #adminHotspot, #feedbackUI, #start'))) return;
+    this.firstInput();
+    e.preventDefault();
+    this.realTouch = true;
+    this.isTouch = true;
+    const p = this.toLogical(e);
+    this.pointers.set(e.pointerId, { role: 'move', lx: p.x, ly: p.y });
+    // 指の動きはキャンバスで受け取る（onPointerMove・onPointerUp）
+    try { this.canvas.setPointerCapture(e.pointerId); } catch (err) { /* 無視 */ }
+  },
+
   onPointerMove(e) {
     const ptr = this.pointers.get(e.pointerId);
     if (!ptr || ptr.role !== 'move') return;
@@ -808,7 +877,7 @@ const Input = {
   endMouseControl() {
     this.pointers.clear();
     this.virtual = {};
-    this.isTouch = this.realTouch;
+    this.isTouch = this.realTouch || this.coarse;
   },
 
   // タッチで自機を動かしている最中か
@@ -980,6 +1049,7 @@ const Sound = {
   bgmVolume: Store.get('bgmVol', 0.7),
   seVolume: Store.get('seVol', 0.7),
   muted: Store.get('muted', false),
+  duck: 1, // 一時停止中は BGM を小さくする倍率（音量の設定やミュートを変えても保つ）
   pending: new Map(), // このフレームに鳴らす効果音（名前 → オプション）
   song: null,
   songId: null,
@@ -1041,7 +1111,7 @@ const Sound = {
 
   applyVolume() {
     if (!this.ctx) return;
-    this.bgmBus.gain.value = this.muted ? 0 : this.bgmVolume * BGM_BUS_LEVEL;
+    this.bgmBus.gain.value = this.muted ? 0 : this.bgmVolume * BGM_BUS_LEVEL * this.duck;
     this.seBus.gain.value = this.muted ? 0 : this.seVolume * SE_BUS_LEVEL;
   },
   setVolumes(bgm, se) {
@@ -2124,17 +2194,27 @@ function hexA(hex, a) {
   return `rgba(${(n >> 16) & 255},${(n >> 8) & 255},${n & 255},${a})`;
 }
 
-function radialOrb(ctx, r, col, coreStop = 0.35) {
-  const g = ctx.createRadialGradient(0, 0, 0, 0, 0, r);
-  g.addColorStop(0, col.core);
-  g.addColorStop(coreStop, col.core);
-  g.addColorStop(coreStop + 0.2, col.rim);
-  g.addColorStop(0.82, hexA(col.rim, 0.55));
+function radialOrb(ctx, r, col, coreStop = 0.35, soft = false) {
+  if (soft) { // 大きな光の玉（large）は、いままでどおりふちをぼかす
+    const g = ctx.createRadialGradient(0, 0, 0, 0, 0, r);
+    g.addColorStop(0, col.core); g.addColorStop(coreStop, col.core); g.addColorStop(coreStop + 0.2, col.rim); g.addColorStop(0.82, hexA(col.rim, 0.55)); g.addColorStop(1, hexA(col.rim, 0));
+    ctx.fillStyle = g; ctx.beginPath(); ctx.arc(0, 0, r, 0, TAU); ctx.fill();
+    return;
+  }
+  // 光のにじみ → 色の玉（ふちをくっきり）→ 白い芯 の順に重ねる
+  const g = ctx.createRadialGradient(0, 0, r * 0.7, 0, 0, r);
+  g.addColorStop(0, hexA(col.rim, 0.6));
   g.addColorStop(1, hexA(col.rim, 0));
   ctx.fillStyle = g;
-  ctx.beginPath();
-  ctx.arc(0, 0, r, 0, TAU);
-  ctx.fill();
+  ctx.beginPath(); ctx.arc(0, 0, r, 0, TAU); ctx.fill();
+  const rb = r * 0.86;
+  const b = ctx.createRadialGradient(0, 0, 0, 0, 0, rb);
+  b.addColorStop(0, col.core);
+  b.addColorStop((coreStop + 0.06) / 0.86, col.core);
+  b.addColorStop(Math.min(0.92, (coreStop + 0.3) / 0.86), col.rim);
+  b.addColorStop(1, col.rim);
+  ctx.fillStyle = b;
+  ctx.beginPath(); ctx.arc(0, 0, rb, 0, TAU); ctx.fill();
 }
 
 function starPath(ctx, outer, inner, points = 5, rot = -Math.PI / 2) {
@@ -2152,7 +2232,7 @@ function starPath(ctx, outer, inner, points = 5, rot = -Math.PI / 2) {
 const BTYPES = {
   small: { size: 14, hitR: 2.6, draw: (c, col) => radialOrb(c, 6.5, col, 0.36) },
   ball: { size: 22, hitR: 4.4, draw: (c, col) => radialOrb(c, 10, col, 0.42) },
-  large: { size: 46, hitR: 10, additive: true, draw: (c, col) => radialOrb(c, 22, col, 0.34) },
+  large: { size: 46, hitR: 10, additive: true, draw: (c, col) => radialOrb(c, 22, col, 0.34, true) },
   dot: { size: 10, hitR: 2.0, draw: (c, col) => radialOrb(c, 4.5, col, 0.3) },
   rice: {
     size: 18, hitR: 2.4, rotate: true,
@@ -2466,6 +2546,26 @@ function bulletSheetRect(type, color) {
   return { x: ci * s, y, s };
 }
 
+// 弾の絵のまわりに、暗いふちを付ける（明るい背景や弾どうしの重なりでも、1つずつ見分けられるように）。
+// 絵の形（透けかた）を暗い色で塗ったものを、8方向に少しずらして絵の下に敷く。大きさと当たり判定は変わらない
+const BULLET_EDGE = { color: 'rgb(10,6,24)', w: 0.9, a: 0.55 };
+function addBulletEdge(c) {
+  const w = c.width, h = c.height;
+  const sil = makeCanvas(w, h), sx = sil.getContext('2d');
+  sx.drawImage(c, 0, 0);
+  sx.globalCompositeOperation = 'source-in';
+  sx.fillStyle = BULLET_EDGE.color;
+  sx.fillRect(0, 0, w, h);
+  const x = c.getContext('2d');
+  x.save();
+  x.setTransform(1, 0, 0, 1, 0, 0);
+  x.globalCompositeOperation = 'destination-over';
+  x.globalAlpha = BULLET_EDGE.a;
+  const d = BULLET_EDGE.w * SPR;
+  for (let i = 0; i < 8; i++) x.drawImage(sil, Math.cos((i / 8) * TAU) * d, Math.sin((i / 8) * TAU) * d);
+  x.restore();
+}
+
 const spriteCache = new Map();
 function getBulletSprite(type, color) {
   const sheet = typeof Settings !== 'undefined' && Settings.bulletSprites ? Images.get('bullets') : null;
@@ -2481,6 +2581,7 @@ function getBulletSprite(type, color) {
       x.scale(SPR, SPR);
       x.translate(def.size / 2, def.size / 2);
       def.draw(x, BCOL[color] || BCOL.white);
+      if (!def.additive) addBulletEdge(c);
     }
     spriteCache.set(key, c);
   }
@@ -2553,6 +2654,70 @@ function getItemSprite(type) {
       x.font = `bold ${Math.round(d.size * 0.72)}px ${FONT_JP}`;
       x.fillText(d.label, 0, 0.5);
     }
+    spriteCache.set(key, c);
+  }
+  return c;
+}
+
+// ------------------------------------------------------------
+//  自機の弾の絵（上向き。中心が (0, 0)。1 単位 = 1px。太さの倍率 PSHOT_THICK はここに入っている）
+// ------------------------------------------------------------
+const PSHOT_SPR = 3; // 事前描画の解像度倍率
+const PSHOT_ART = {
+  // 霊夢の札：白い紙・朱の枠・朱の印。後ろに朱の光が尾を引く
+  amulet: { hit: '255,130,140', w: 20, h: 40, draw(c) {
+    pshotTrail(c, 0, 4, 4.4, 15, '255,70,90', 0.5);
+    c.fillStyle = 'rgba(255,90,110,0.35)'; c.fillRect(-5.4, -8.2, 10.8, 16.4);
+    c.fillStyle = '#fffaf2'; c.fillRect(-4.4, -7, 8.8, 14);
+    c.strokeStyle = '#e8364c'; c.lineWidth = 0.9; c.strokeRect(-3.6, -6.2, 7.2, 12.4);
+    c.fillStyle = '#e8364c'; c.fillRect(-0.6, -4.6, 1.2, 9.2); c.fillRect(-2.2, -3.4, 4.4, 1.1); c.fillRect(-1.8, -0.6, 3.6, 1.1); c.fillRect(-2.2, 2.2, 4.4, 1.1);
+  } },
+  // 誘導する札：小さめで紫。尾は長め
+  homing: { hit: '190,130,255', w: 18, h: 36, draw(c) {
+    pshotTrail(c, 0, 3, 3.6, 14, '170,90,255', 0.6);
+    c.fillStyle = 'rgba(190,120,255,0.45)'; c.fillRect(-4.8, -6, 9.6, 12);
+    c.fillStyle = '#f8f0ff'; c.fillRect(-3.9, -5, 7.8, 10);
+    c.strokeStyle = '#9a3cff'; c.lineWidth = 0.9; c.strokeRect(-3.2, -4.3, 6.4, 8.6);
+    c.fillStyle = '#9a3cff'; c.beginPath(); c.arc(0, 0, 1.7, 0, TAU); c.fill();
+  } },
+  // 針：先のとがった銀の針。芯が白く、まわりが赤く光る
+  needle: { hit: '255,150,170', w: 12, h: 34, draw(c) {
+    c.fillStyle = 'rgba(255,60,100,0.28)'; c.beginPath(); c.ellipse(0, 0, 3.6, 15, 0, 0, TAU); c.fill();
+    c.fillStyle = '#ff5c7c'; c.beginPath(); c.moveTo(0, -14); c.lineTo(2, -6); c.lineTo(1.5, 11); c.lineTo(0, 13); c.lineTo(-1.5, 11); c.lineTo(-2, -6); c.closePath(); c.fill();
+    c.fillStyle = '#fff4f6'; c.beginPath(); c.moveTo(0, -12.5); c.lineTo(0.9, -5); c.lineTo(0.7, 9); c.lineTo(-0.7, 9); c.lineTo(-0.9, -5); c.closePath(); c.fill();
+  } },
+  // 魔理沙の星：金の星。まわりに光
+  star: { hit: '255,225,130', w: 26, h: 26, draw(c) {
+    const g = c.createRadialGradient(0, 0, 2, 0, 0, 12); g.addColorStop(0, 'rgba(255,230,120,0.55)'); g.addColorStop(1, 'rgba(255,200,60,0)');
+    c.fillStyle = g; c.beginPath(); c.arc(0, 0, 12, 0, TAU); c.fill();
+    c.fillStyle = '#ffc832'; starPath(c, 8.2, 3.7); c.fill();
+    c.fillStyle = '#fff6c8'; starPath(c, 5.4, 2.4); c.fill();
+  } },
+  // マジックミサイル：緑の光の矢と噴射
+  missile: { hit: '130,255,170', w: 20, h: 40, draw(c) {
+    pshotTrail(c, 0, 4, 3.4, 15, '130,255,170', 0.75);
+    c.fillStyle = 'rgba(90,255,140,0.4)'; c.beginPath(); c.ellipse(0, -1, 5.8, 10, 0, 0, TAU); c.fill();
+    c.fillStyle = '#4ce678'; c.beginPath(); c.moveTo(0, -10); c.quadraticCurveTo(4.2, -4, 3.6, 4); c.lineTo(5.4, 7); c.lineTo(-5.4, 7); c.lineTo(-3.6, 4); c.quadraticCurveTo(-4.2, -4, 0, -10); c.fill();
+    c.fillStyle = '#eafff0'; c.beginPath(); c.ellipse(0, -2, 1.5, 5, 0, 0, TAU); c.fill();
+  } },
+};
+// 弾の後ろに引く光の尾（y から len だけ下へ、先細りでうすくなる）
+function pshotTrail(c, x, y, w, len, rgb, a) {
+  const g = c.createLinearGradient(0, y, 0, y + len);
+  g.addColorStop(0, `rgba(${rgb},${a})`); g.addColorStop(1, `rgba(${rgb},0)`);
+  c.fillStyle = g;
+  c.beginPath(); c.moveTo(x - w, y); c.lineTo(x + w, y); c.lineTo(x + w * 0.35, y + len); c.lineTo(x - w * 0.35, y + len); c.closePath(); c.fill();
+}
+function getPShotSprite(kind) {
+  const key = 'pshot:' + kind;
+  let c = spriteCache.get(key);
+  if (!c) {
+    const d = PSHOT_ART[kind];
+    c = makeCanvas(d.w * PSHOT_SPR, d.h * PSHOT_SPR);
+    const x = c.getContext('2d');
+    x.scale(PSHOT_SPR, PSHOT_SPR);
+    x.translate(d.w / 2, d.h / 2);
+    d.draw(x);
     spriteCache.set(key, c);
   }
   return c;
@@ -5433,6 +5598,8 @@ const Fx = {
       p.vx *= p.drag;
       p.vy *= p.drag;
       if (p.grow) p.r += p.grow;
+      if (p.g) p.vy += p.g;
+      if (p.follow) { p.x = p.follow.x; p.y = p.follow.y; } // 自機の輪は自機についていく
     }
     this.list = this.list.filter(p => p.life > 0);
   },
@@ -5465,14 +5632,21 @@ const Fx = {
         case 'flash': {
           ctx.globalCompositeOperation = 'lighter';
           ctx.globalAlpha = k * (p.alpha ?? 1);
-          const g = ctx.createRadialGradient(p.x, p.y, 0, p.x, p.y, Math.max(1, p.r));
-          g.addColorStop(0, 'rgba(255,255,255,0.9)');
-          g.addColorStop(0.3, p.color);
-          g.addColorStop(1, 'rgba(0,0,0,0)');
-          ctx.fillStyle = g;
-          ctx.beginPath();
-          ctx.arc(p.x, p.y, Math.max(1, p.r), 0, TAU);
-          ctx.fill();
+          const r = Math.max(1, p.r);
+          ctx.drawImage(getFlashSprite(p.color), p.x - r, p.y - r, r * 2, r * 2);
+          break;
+        }
+        // 紙きれ・木片（倒した敵やボスの攻撃の切れ目で散る）。回りながら落ちていく
+        case 'scrap': {
+          ctx.globalCompositeOperation = 'source-over';
+          ctx.globalAlpha = Math.min(1, k * 1.6) * (p.alpha ?? 0.9);
+          ctx.fillStyle = p.color;
+          ctx.save();
+          ctx.translate(p.x, p.y);
+          ctx.rotate(p.rot + p.life * p.spin);
+          ctx.scale(1, 0.35 + 0.65 * Math.abs(Math.sin(p.life * 0.18 + p.rot)));
+          ctx.fillRect(-p.r, -p.r * 0.65, p.r * 2, p.r * 1.3);
+          ctx.restore();
           break;
         }
         case 'glow': {
@@ -5485,7 +5659,7 @@ const Fx = {
         case 'text': {
           ctx.globalCompositeOperation = 'source-over';
           ctx.globalAlpha = Math.min(1, k * 2);
-          ctx.font = `bold ${p.size || 11}px ${FONT_EN}`;
+          ctx.font = `bold ${p.size || 11}px ${/^[0-9]+$/.test(p.text) ? FONT_NUM : /[^\x20-\x7e]/.test(p.text) ? FONT_JP : FONT_EN}`;
           ctx.textAlign = 'center';
           ctx.textBaseline = 'middle';
           strokeText(ctx, p.text, p.x, p.y, p.color, 'rgba(0,0,0,0.7)', 2.5);
@@ -5509,22 +5683,31 @@ const Fx = {
     ctx.globalCompositeOperation = 'source-over';
   },
 
-  spark(x, y, color, n = 6, speed = 3, life = 18) {
+  // layer：0 は敵の弾の上、1 は敵の弾の下（撃破・命中など、弾を隠してはいけないもの）
+  spark(x, y, color, n = 6, speed = 3, life = 18, layer = 0, w = 1.5) {
     for (let i = 0; i < n; i++) {
       const a = frand(TAU), s = frand(speed * 0.4, speed);
-      this.add({ type: 'spark', x, y, vx: Math.cos(a) * s, vy: Math.sin(a) * s, life: frand(life * 0.6, life), color, drag: 0.92 });
+      this.add({ type: 'spark', x, y, vx: Math.cos(a) * s, vy: Math.sin(a) * s, life: frand(life * 0.6, life), color, drag: 0.92, layer, w });
     }
   },
-  ring(x, y, color, r0, grow, life, w = 2) {
-    this.add({ type: 'ring', x, y, r: r0, grow, life, color, w });
+  ring(x, y, color, r0, grow, life, w = 2, layer = 0) {
+    this.add({ type: 'ring', x, y, r: r0, grow, life, color, w, layer });
   },
-  flash(x, y, color, r, life, grow = 0) {
-    this.add({ type: 'flash', x, y, r, life, color, grow });
+  flash(x, y, color, r, life, grow = 0, layer = 0) {
+    this.add({ type: 'flash', x, y, r, life, color, grow, layer });
+  },
+  scraps(x, y, colors, n, speed = 3, size = 2.6, life = 40, layer = 1) {
+    for (let i = 0; i < n; i++) {
+      const a = frand(TAU), s = frand(speed * 0.3, speed);
+      this.add({ type: 'scrap', x, y, vx: Math.cos(a) * s, vy: Math.sin(a) * s - 0.6, g: 0.045, drag: 0.95, r: frand(size * 0.6, size * 1.2), rot: frand(TAU), spin: frand(-0.2, 0.2), life: frand(life * 0.7, life), color: colors[i % colors.length], layer });
+    }
   },
   explosion(x, y, color = 'rgba(255,200,120,0.7)', size = 1) {
-    this.flash(x, y, color, 16 * size, 16, 1.2 * size);
-    this.ring(x, y, color, 6 * size, 2.2 * size, 18, 2);
-    this.spark(x, y, color, Math.round(8 * size), 3.5 * size, 22);
+    this.flash(x, y, color, 14 * size, 13, 2.2 * size, 1);
+    this.ring(x, y, color, 5 * size, 3 * size, 16, 3.2, 1);
+    this.ring(x, y, 'rgba(255,255,255,0.45)', 3 * size, 1.7 * size, 20, 1.2, 1);
+    this.spark(x, y, color, Math.round(9 * size), 4.6 * size, 24, 1, 1.8);
+    this.scraps(x, y, ['#f3ead2', color], size < 0.8 ? 0 : Math.round(5 * size), 2.6 * Math.sqrt(size), 2.4, 38);
   },
   // チャージ：まわりから光の粒が (x, y) へ集まってくる（毎フレーム呼ぶ。6面の手鞠と惹きつけ。2.17.0）
   charge(x, y, color, size = 1, n = 2) {
@@ -5536,8 +5719,16 @@ const Fx = {
   cancel(x, y, color) {
     this.add({ type: 'glow', x, y, r: 12, life: 16, color });
   },
-  hit(x, y) {
-    this.add({ type: 'spark', x: x + frand(-6, 6), y: y + frand(-4, 8), vx: frand(-1, 1), vy: frand(-3, -1), life: 8, color: 'rgba(255,255,255,0.8)', w: 1 });
+  // 自機の弾が当たったところ（rgb は弾の色）。小さな光と、はね返る火花。敵の弾の下に描く
+  hit(x, y, rgb = '255,255,255') {
+    this.add({ type: 'flash', x: x + frand(-5, 5), y: y + frand(-6, 4), r: 5, grow: 1.1, life: 6, color: `rgba(${rgb},0.75)`, layer: 1 });
+    for (let i = 0; i < 2; i++) this.add({ type: 'spark', x: x + frand(-5, 5), y: y + frand(-4, 6), vx: frand(-2.4, 2.4), vy: frand(0.4, 2.8), life: 9, color: `rgba(${rgb},0.9)`, w: 1.3, drag: 0.9, layer: 1 });
+  },
+  // 霊力が上がってオプションが増えたとき：自機のまわりの輪が縮み、増えたオプション（from〜to-1 番め）の所が小さく光る
+  powerUp(p, from, to) {
+    this.add({ type: 'ring', x: p.x, y: p.y, follow: p, r: 34, grow: -28 / 18, life: 18, color: '#ffb0b0', w: 2.5, layer: 1 });
+    const n = Math.min(4, to), un = OPT_LAYOUT.un[n], fo = OPT_LAYOUT.fo[n];
+    for (let i = from; i < n; i++) this.flash(p.x + lerp(un[i][0], fo[i][0], p.focusT), p.y + lerp(un[i][1], fo[i][1], p.focusT), 'rgba(255,176,176,0.85)', 11, 16, 0, 1);
   },
   graze(x, y) {
     const a = frand(TAU);
@@ -5552,11 +5743,29 @@ const Fx = {
       this.add({ type: 'petal', x, y, vx: Math.cos(a) * s, vy: Math.sin(a) * s, r: frand(2, 5), life: frand(30, 60), color, drag: 0.95 });
     }
   },
-  bossExplosion(x, y) {
-    for (let i = 0; i < 5; i++) this.ring(x, y, i % 2 ? 'rgba(255,220,255,0.9)' : 'rgba(160,200,255,0.9)', 4, 3 + i * 1.5, 50 + i * 8, 3);
-    this.flash(x, y, 'rgba(255,240,220,0.8)', 40, 60, 4);
-    this.spark(x, y, 'rgba(255,230,200,0.9)', 50, 9, 60);
-    this.stars(x, y, 40, 'rgba(255,240,160,0.9)', 7);
+  // ボスの1つの攻撃を破ったとき（最後の攻撃の前まで）
+  phaseBreak(x, y, rgb = '200,180,255', spell = false) {
+    const k = spell ? 1.35 : 1;
+    this.flash(x, y, `rgba(${rgb},0.8)`, 30 * k, 22, 5 * k, 1);
+    this.ring(x, y, `rgba(${rgb},0.9)`, 10, 9 * k, 34, 5, 1);
+    this.ring(x, y, 'rgba(255,255,255,0.7)', 6, 6 * k, 30, 2, 1);
+    this.spark(x, y, `rgba(${rgb},0.95)`, Math.round(24 * k), 8 * k, 34, 1, 2);
+    this.scraps(x, y, ['#f3ead2', '#d9c49a', `rgb(${rgb})`], Math.round(16 * k), 5.5 * k, 3.4, 60);
+  },
+  // スペルカードの宣言：まわりから光が集まり、輪が縮む
+  spellStart(x, y, rgb = '200,180,255') {
+    for (let i = 0; i < 28; i++) {
+      const a = frand(TAU), r = frand(90, 170), life = Math.round(frand(20, 34));
+      this.add({ type: 'spark', x: x + Math.cos(a) * r, y: y + Math.sin(a) * r, vx: (-Math.cos(a) * r) / life, vy: (-Math.sin(a) * r) / life, life, color: `rgba(${rgb},0.9)`, w: 1.8, layer: 1 });
+    }
+    for (let i = 0; i < 3; i++) this.add({ type: 'ring', x, y, r: 180 + i * 46, grow: -5.4, life: 30 + i * 8, color: `rgba(${rgb},0.75)`, w: 3 - i * 0.6, layer: 1 });
+  },
+  bossExplosion(x, y, rgb = '255,220,255') {
+    for (let i = 0; i < 5; i++) this.ring(x, y, i % 2 ? `rgba(${rgb},0.95)` : 'rgba(255,255,255,0.8)', 4, 4 + i * 2, 50 + i * 8, 5 - i * 0.6);
+    this.flash(x, y, 'rgba(255,240,220,0.9)', 50, 60, 5);
+    this.spark(x, y, 'rgba(255,230,200,0.95)', 60, 11, 60, 0, 2.2);
+    this.stars(x, y, 36, `rgba(${rgb},0.9)`, 7);
+    this.scraps(x, y, ['#f3ead2', '#d9c49a', `rgb(${rgb})`], 44, 8, 4.2, 100, 0);
   },
   playerDeath(x, y) {
     for (let i = 0; i < 3; i++) this.ring(x, y, 'rgba(255,120,200,0.9)', 4, 4 + i * 2.5, 40, 3);
@@ -5564,6 +5773,25 @@ const Fx = {
     this.spark(x, y, 'rgba(255,200,240,0.9)', 30, 7, 40);
   },
 };
+
+// flash の絵（色ごとに1回だけ描いて使い回す。毎フレーム グラデーションを作るより軽い。見た目は同じ）
+const flashSprites = new Map();
+function getFlashSprite(color) {
+  let c = flashSprites.get(color);
+  if (!c) {
+    if (flashSprites.size > 80) flashSprites.clear();
+    c = makeCanvas(128, 128);
+    const x = c.getContext('2d');
+    const g = x.createRadialGradient(64, 64, 0, 64, 64, 64);
+    g.addColorStop(0, 'rgba(255,255,255,0.9)');
+    g.addColorStop(0.3, color);
+    g.addColorStop(1, 'rgba(0,0,0,0)');
+    x.fillStyle = g;
+    x.fillRect(0, 0, 128, 128);
+    flashSprites.set(color, c);
+  }
+  return c;
+}
 
 // チャージの演出（2.17.0 でユーザーの指定で足した。6面・3面「勝手口からお暇」）：まわりから光の粒が集まり、輪が縮んでいく。
 // 毎フレーム呼ぶ（f はチャージを始めてからのフレーム）
@@ -5767,6 +5995,7 @@ const OPT_LAYOUT = {
 // ------------------------------------------------------------
 // 自機の弾の太さの倍率（見た目と当たり判定。2.14.0 でユーザーの指定「弾を1.3倍太くする」。魔理沙の低速のレーザーも）
 const PSHOT_THICK = 1.3;
+const PSHOT_ALPHA = 0.8; // 自機の弾の濃さ（敵の弾のじゃまにならないように、少し透かす）
 
 class PShot {
   constructor(kind, x, y, vx, vy, dmg) {
@@ -5807,47 +6036,13 @@ class PShot {
     if (this.y < -24 || this.y > FIELD_H + 24 || this.x < -24 || this.x > FIELD_W + 24) this.alive = false;
   }
   draw(ctx) {
+    const d = PSHOT_ART[this.kind], spr = getPShotSprite(this.kind);
     ctx.save();
     ctx.translate(this.x, this.y);
-    ctx.rotate(Math.atan2(this.vy, this.vx) + Math.PI / 2);
-    // 太くする（進む向きに対して横はば。星はまるい形なので、全体を大きくする）
-    if (this.kind === 'star') ctx.scale(PSHOT_THICK, PSHOT_THICK); else ctx.scale(PSHOT_THICK, 1);
-    switch (this.kind) {
-      case 'amulet':
-        ctx.globalAlpha = 0.6;
-        ctx.fillStyle = '#fff';
-        ctx.fillRect(-3.5, -7, 7, 14);
-        ctx.fillStyle = '#e03040';
-        ctx.fillRect(-2, -4, 4, 8);
-        break;
-      case 'homing':
-        ctx.globalAlpha = 0.65;
-        ctx.fillStyle = '#f4e8ff';
-        ctx.fillRect(-3, -5, 6, 10);
-        ctx.fillStyle = '#a050ff';
-        ctx.fillRect(-1.5, -3, 3, 6);
-        break;
-      case 'needle':
-        ctx.globalAlpha = 0.7;
-        ctx.fillStyle = '#ffd0e0';
-        ctx.fillRect(-1.5, -12, 3, 24);
-        ctx.fillStyle = '#ff4060';
-        ctx.fillRect(-0.7, -12, 1.4, 24);
-        break;
-      case 'star':
-        ctx.globalAlpha = 0.7;
-        ctx.fillStyle = '#fff0a0';
-        starPath(ctx, 6, 2.6);
-        ctx.fill();
-        break;
-      case 'missile':
-        ctx.globalAlpha = 0.75;
-        ctx.fillStyle = '#80ff90';
-        ctx.beginPath(); ctx.moveTo(0, -8); ctx.lineTo(3, 2); ctx.lineTo(-3, 2); ctx.closePath(); ctx.fill();
-        ctx.fillStyle = 'rgba(160,255,200,0.4)';
-        ctx.fillRect(-2, 2, 4, 8);
-        break;
-    }
+    // 星は回りながら、ほかは進む向きを向いて飛ぶ
+    ctx.rotate(this.kind === 'star' ? this.frame * 0.25 : Math.atan2(this.vy, this.vx) + Math.PI / 2);
+    ctx.globalAlpha = PSHOT_ALPHA;
+    ctx.drawImage(spr, -d.w / 2, -d.h / 2, d.w, d.h);
     ctx.restore();
   }
 }
@@ -5998,6 +6193,25 @@ class MasterSpark {
   }
 }
 
+// 魔理沙の低速のレーザーの断面（横に伸ばして使う）。外側の広い淡い緑・まん中の光・内側の白い芯を1枚にまとめておき、毎回グラデーションを作らない
+let beamStrip = null;
+function getBeamStrip() {
+  if (beamStrip) return beamStrip;
+  beamStrip = makeCanvas(128, 4); // 横 128 が、まん中の光の幅の2倍（外側の緑の幅）
+  const x = beamStrip.getContext('2d');
+  const band = (half, stops) => {
+    const g = x.createLinearGradient(64 - half, 0, 64 + half, 0);
+    for (const [t, c] of stops) g.addColorStop(t, c);
+    x.fillStyle = g;
+    x.fillRect(64 - half, 0, half * 2, 4);
+  };
+  band(64, [[0, 'rgba(80,255,120,0)'], [0.5, 'rgba(90,255,130,0.25)'], [1, 'rgba(80,255,120,0)']]);
+  x.globalCompositeOperation = 'lighter'; // 光を足して重ねる（画面に重ねるときと同じ）
+  band(32, [[0, 'rgba(80,255,120,0)'], [0.5, 'rgba(230,255,200,0.75)'], [1, 'rgba(80,255,120,0)']]);
+  band(32 * 0.35, [[0, 'rgba(255,255,255,0)'], [0.3, 'rgba(255,255,255,0.9)'], [0.7, 'rgba(255,255,255,0.9)'], [1, 'rgba(255,255,255,0)']]);
+  return beamStrip;
+}
+
 // ------------------------------------------------------------
 //  自機本体
 // ------------------------------------------------------------
@@ -6066,6 +6280,9 @@ class Player {
         if (Input.pressed('bomb') && g.bombs > 0) {
           this.state = 'normal';
           this.useBomb(g);
+          // 喰らいボムで助かった合図
+          Fx.ring(this.x, this.y, '#ffffff', 6, 7, 22, 2.5);
+          Fx.text(this.x, this.y - 24, '喰らいボム！', '#ffd0ec', 12, 50);
         } else if (this.timer <= 0) this.die(g);
         return;
       case 'dead':
@@ -6150,9 +6367,9 @@ class Player {
       const endY = best ? best.y + 4 : -20;
       if (best) {
         g.damageEnemy(best, 0.42 * (this.type.shotPower || 1), false);
-        if (this.frame % 3 === 0) Fx.hit(o.x, best.y + 6);
+        if (this.frame % 3 === 0) Fx.hit(o.x, best.y + 6, '190,255,200');
       }
-      this.lasers.push({ x: o.x, y0: o.y - 6, y1: endY });
+      this.lasers.push({ x: o.x, y0: o.y - 6, y1: endY, hit: !!best });
     }
   }
 
@@ -6205,18 +6422,17 @@ class Player {
     const blink = this.invuln > 0 && (this.frame % 6 < 3);
     // オプション
     this.opts.forEach((o, i) => this.type.drawOption(ctx, o, i, this.frame));
-    // 低速時のレーザー
+    // 低速時のレーザー：外側に広い淡い緑・まん中の光・内側の白い芯を重ね、根元と当たっているところは小さく光る
     if (this.lasers.length) {
       ctx.globalCompositeOperation = 'lighter';
-      for (const l of this.lasers) {
-        const w = (5 + Math.sin(this.frame * 0.9) * 1) * PSHOT_THICK;
-        const g = ctx.createLinearGradient(l.x - w, 0, l.x + w, 0);
-        g.addColorStop(0, 'rgba(80,255,120,0)');
-        g.addColorStop(0.5, 'rgba(230,255,200,0.75)');
-        g.addColorStop(1, 'rgba(80,255,120,0)');
-        ctx.fillStyle = g;
-        ctx.fillRect(l.x - w, l.y1, w * 2, l.y0 - l.y1);
-      }
+      const w = (5 + Math.sin(this.frame * 0.9) * 1) * PSHOT_THICK;
+      const strip = getBeamStrip(), glow = getFlashSprite('rgba(110,255,140,0.75)');
+      const spot = (x, y, r) => ctx.drawImage(glow, x - r, y - r, r * 2, r * 2);
+      this.lasers.forEach((l, i) => {
+        ctx.drawImage(strip, l.x - w * 2, l.y1, w * 4, l.y0 - l.y1);
+        spot(l.x, l.y0, 10 + Math.sin(this.frame * 0.7 + i * 2));
+        if (l.hit) spot(l.x, l.y1, 10.5 + 1.5 * Math.sin(this.frame * 1.3 + i * 2));
+      });
       ctx.globalCompositeOperation = 'source-over';
     }
     if (blink) ctx.globalAlpha = 0.35;
@@ -6594,7 +6810,7 @@ class Boss {
   draw(ctx) {
     if (!this.alive) return;
     ctx.save();
-    ctx.translate(this.x, this.y);
+    ctx.translate(this.x + (this.quakeX || 0), this.y + (this.quakeY || 0)); // quake：撃破の前ぶれの震え（値は game.js の bossDown で決める）
     ctx.globalAlpha = this.alpha;
     if (this.disguise) {
       // 瓦礫の陰に隠れている（隠れ鬼）。ほかの瓦礫と見分けがつかないように、魔法陣も出さない
@@ -6801,24 +7017,34 @@ const TOUCH_BUTTONS = [
   { id: 'pause', action: 'pause', x: 596, y: 22, w: 34, h: 30, label: 'II' },
 ];
 
-let frameCanvas = null;
-function getFrameCanvas() {
-  if (frameCanvas) return frameCanvas;
+// 縦持ちのスマホ（VIEW_TALL）で、フィールドの下に置くボタン。右手でボム・低速、左手でなぞって移動
+const TOUCH_BUTTONS_TALL = [
+  { id: 'bomb', action: 'bomb', x: 222, y: 553, w: 92, h: 80, label: 'ボム' },
+  { id: 'focus', action: 'focus', x: 324, y: 553, w: 92, h: 80, label: '低速', toggle: true },
+  { id: 'pause', action: 'pause', x: 378, y: 474, w: 40, h: 40, label: 'II' },
+];
+const touchButtons = () => Game.view === VIEW_TALL ? TOUCH_BUTTONS_TALL : TOUCH_BUTTONS;
+
+// 情報欄の下地と、フィールドの枠。映す範囲（VIEW_WIDE・VIEW_TALL）ごとに1枚ずつ作っておく
+const frameCanvases = new Map();
+function getFrameCanvas(v = Game.view) {
+  if (frameCanvases.has(v)) return frameCanvases.get(v);
   const S = 2;
-  const c = makeCanvas(SCREEN_W * S, SCREEN_H * S);
+  const c = makeCanvas(v.w * S, v.h * S);
   const x = c.getContext('2d');
   x.scale(S, S);
-  const g = x.createLinearGradient(0, 0, SCREEN_W, SCREEN_H);
+  x.translate(-v.x, -v.y);
+  const g = x.createLinearGradient(v.x, v.y, v.x + v.w, v.y + v.h);
   g.addColorStop(0, '#1a1236');
   g.addColorStop(1, '#0d0a20');
   x.fillStyle = g;
-  x.fillRect(0, 0, SCREEN_W, SCREEN_H);
+  x.fillRect(v.x, v.y, v.w, v.h);
   // 麻の葉文様
   const s = 26, h = s * Math.sqrt(3) / 2;
   x.strokeStyle = 'rgba(190,160,255,0.09)';
   x.lineWidth = 0.8;
-  for (let row = -1; row < SCREEN_H / h + 1; row++) {
-    for (let col = -1; col < SCREEN_W / s + 2; col++) {
+  for (let row = -1; row < (v.y + v.h) / h + 1; row++) {
+    for (let col = -1; col < (v.x + v.w) / s + 2; col++) {
       const ox = col * s + (row % 2 ? s / 2 : 0), oy = row * h;
       const tris = [
         [[ox, oy], [ox + s, oy], [ox + s / 2, oy + h]],
@@ -6840,7 +7066,7 @@ function getFrameCanvas() {
   x.strokeStyle = 'rgba(214,186,120,0.35)';
   x.lineWidth = 1;
   x.strokeRect(FIELD_X - 4.5, FIELD_Y - 4.5, FIELD_W + 9, FIELD_H + 9);
-  frameCanvas = c;
+  frameCanvases.set(v, c);
   return c;
 }
 
@@ -6855,13 +7081,21 @@ function drawDigits(ctx, str, x, y, cw, align = 'left') {
   }
 }
 
-function drawStarIcons(ctx, n, x, y, color, max = 8) {
+// 数字を等幅で、縁取りつきで描く
+function strokeDigits(ctx, str, x, y, cw, align, fill, stroke, lw) {
+  const total = str.length * cw;
+  let sx = align === 'right' ? x - total : align === 'center' ? x - total / 2 : x;
+  ctx.textAlign = 'center';
+  for (const ch of str) { strokeText(ctx, ch, sx + cw / 2, y, fill, stroke, lw); sx += cw; }
+}
+
+function drawStarIcons(ctx, n, x, y, color, max = 8, pitch = 16, r = 7) {
   const shown = Math.min(n, max);
   for (let i = 0; i < max; i++) {
     ctx.fillStyle = i < shown ? color : 'rgba(255,255,255,0.08)';
     ctx.save();
-    ctx.translate(x + i * 17, y);
-    starPath(ctx, 7, 3);
+    ctx.translate(x + i * pitch, y);
+    starPath(ctx, r, r * 3 / 7);
     ctx.fill();
     if (i < shown) {
       ctx.strokeStyle = 'rgba(255,255,255,0.6)';
@@ -6891,9 +7125,60 @@ function drawLogo(ctx, x, y, size = 30) {
   ctx.restore();
 }
 
-function drawSidePanel(ctx, g) {
+// 画面のボタン（ボム・低速・一時停止）
+function drawTouchButtons(ctx, list) {
+  for (const b of list) {
+    const on = b.toggle ? Input.virtual[b.action] : Input.held[b.action];
+    ctx.fillStyle = on ? 'rgba(255,220,150,0.35)' : 'rgba(255,255,255,0.08)';
+    ctx.strokeStyle = 'rgba(214,186,120,0.8)';
+    ctx.lineWidth = 1.2;
+    ctx.beginPath();
+    ctx.roundRect ? ctx.roundRect(b.x, b.y, b.w, b.h, 8) : ctx.rect(b.x, b.y, b.w, b.h);
+    ctx.fill(); ctx.stroke();
+    ctx.font = `700 ${b.id === 'pause' ? 14 : 18}px ${FONT_JP}`;
+    ctx.textAlign = 'center';
+    ctx.fillStyle = '#fff';
+    ctx.fillText(b.label, b.x + b.w / 2, b.y + b.h / 2);
+  }
+}
+
+// 情報欄は、めったに変わらない部分（枠と文様・難易度・項目の名前・ロゴ）を1枚の絵にしておき、数字・星・ボタンだけを毎回描く。
+// 画面の大きさ・映す範囲（横・縦）・難易度・遊び方・タッチの表示・パーティーの有無が変わったときと、字が届いたときに作り直す
+const panelCache = { key: '', canvas: null };
+
+function getPanelCache(g) {
+  const tall = Game.view === VIEW_TALL;
+  const key = [Game.canvas.width, Game.canvas.height, tall, DIFF, g.chokotto ? 'c' : g.practice ? 'p' : '', Input.isTouch, Party.active].join();
+  if (key === panelCache.key) return panelCache.canvas;
+  const c = panelCache.canvas || makeCanvas(1, 1);
+  c.width = Game.canvas.width; // 大きさを入れなおすと中身が消える
+  c.height = Game.canvas.height;
+  const x = c.getContext('2d');
+  Game.applyView(x);
+  (tall ? drawTallPanelBase : drawWidePanelBase)(x, g);
+  panelCache.canvas = c;
+  panelCache.key = key;
+  return c;
+}
+
+// まとめた絵を貼る。フィールドの上は透明なので重ねず、上・下・左・右の4つに分ける（画素の位置で貼る）
+function blitPanel(ctx, c) {
+  const k = Game.scale, v = Game.view;
+  const x0 = Math.ceil((FIELD_X - v.x) * k) + 2, y0 = Math.ceil((FIELD_Y - v.y) * k) + 2;
+  const x1 = Math.floor((FIELD_X + FIELD_W - v.x) * k) - 2, y1 = Math.floor((FIELD_Y + FIELD_H - v.y) * k) - 2;
+  const part = (x, y, w, h) => ctx.drawImage(c, x, y, w, h, x, y, w, h);
+  ctx.save();
+  ctx.setTransform(1, 0, 0, 1, 0, 0);
+  part(0, 0, c.width, y0);
+  part(0, y1, c.width, c.height - y1);
+  part(0, y0, x0, y1 - y0);
+  part(x1, y0, c.width - x1, y1 - y0);
+  ctx.restore();
+}
+
+// 右の情報欄の、変わらない部分
+function drawWidePanelBase(ctx, g) {
   ctx.drawImage(getFrameCanvas(), 0, 0, SCREEN_W, SCREEN_H);
-  const x0 = 434, vx = 626;
   ctx.textBaseline = 'middle';
 
   // 難易度
@@ -6906,57 +7191,112 @@ function drawSidePanel(ctx, g) {
     ctx.fillText(g.chokotto ? '― ちょこっとプレイ ―' : '― プラクティス ―', 522, 58);
   }
 
-  const label = (t, y) => {
-    ctx.font = `600 14px ${FONT_JP}`;
-    ctx.textAlign = 'left';
-    strokeText(ctx, t, x0, y, '#e8e0ff', 'rgba(0,0,0,0.8)', 3);
+  ctx.font = `600 14px ${FONT_JP}`;
+  ctx.textAlign = 'left';
+  for (const [t, y] of [['ハイスコア', 88], ['スコア', 112], ['残り人数', 150], ['ボム', 176], ['霊力', 214], ['グレイズ', 238], ['点', 262]]) {
+    strokeText(ctx, t, 434, y, '#e8e0ff', 'rgba(0,0,0,0.8)', 3);
+  }
+
+  if (!Party.active) { // パーティー中は、ロゴの場所に文字が出る
+    if (Input.isTouch) drawLogo(ctx, 528, 318, 22);
+    else drawLogo(ctx, 528, 404, 30);
+  }
+}
+
+// 縦持ちのスマホの情報欄（フィールドの下。左右2列×4行と、ボタン）。中身は横の情報欄と同じで、ロゴだけない
+const TALL_ROWS = [484, 503, 522, 541];
+
+function drawTallPanelBase(ctx, g) {
+  const v = Game.view, xL = 34, xR = 214, vL = 196, rows = TALL_ROWS;
+  ctx.drawImage(getFrameCanvas(), v.x, v.y, v.w, v.h);
+  ctx.textBaseline = 'middle';
+  ctx.font = `italic 700 18px ${FONT_EN}`;
+  ctx.textAlign = 'left';
+  strokeText(ctx, DIFF_NAMES[DIFF], xL, rows[0], DIFF_COLORS[DIFF], 'rgba(0,0,0,0.8)', 3);
+  if (g.practice || g.chokotto) {
+    ctx.font = `10px ${FONT_JP}`;
+    ctx.textAlign = 'right';
+    ctx.fillStyle = '#b8a8e0';
+    ctx.fillText(g.chokotto ? 'ちょこっとプレイ' : 'プラクティス', vL, rows[0]);
+  }
+  ctx.font = `600 12px ${FONT_JP}`;
+  ctx.textAlign = 'left';
+  for (const [t, x, i] of [['残り人数', xL, 1], ['ボム', xL, 2], ['霊力', xL, 3], ['ハイスコア', xR, 0], ['スコア', xR, 1], ['グレイズ', xR, 2], ['点', xR, 3]]) {
+    strokeText(ctx, t, x, rows[i], '#e8e0ff', 'rgba(0,0,0,0.8)', 3);
+  }
+  // なぞって動かす場所の目印（ここでなくても、ボタン以外のどこをなぞっても動かせる）
+  ctx.strokeStyle = 'rgba(214,186,120,0.35)';
+  ctx.lineWidth = 1;
+  ctx.setLineDash([4, 4]);
+  ctx.beginPath();
+  ctx.roundRect ? ctx.roundRect(32, 553, 180, 80, 8) : ctx.rect(32, 553, 180, 80);
+  ctx.stroke();
+  ctx.setLineDash([]);
+  ctx.font = `12px ${FONT_JP}`;
+  ctx.textAlign = 'center';
+  ctx.fillStyle = 'rgba(220,210,255,0.55)';
+  ctx.fillText('なぞって移動', 122, 593);
+}
+
+function drawTallPanel(ctx, g) {
+  const vL = 196, vR = 370, rows = TALL_ROWS;
+  ctx.textBaseline = 'middle';
+  const value = (t, x, y, color = '#ffffff') => {
+    ctx.font = `700 14px ${FONT_NUM}`;
+    strokeDigits(ctx, t, x, y, 9.4, 'right', color, 'rgba(0,0,0,0.75)', 2.5);
   };
+  drawStarIcons(ctx, Math.max(0, g.lives), 97, rows[1], '#ff6fb8', 8, 13.6, 6);
+  drawStarIcons(ctx, g.bombs, 97, rows[2], '#6af09a', 8, 13.6, 6);
+  if (g.power >= 400) {
+    ctx.font = `italic 700 16px ${FONT_EN}`;
+    ctx.textAlign = 'right';
+    ctx.fillStyle = '#ffe070';
+    ctx.fillText('MAX', vL, rows[3]);
+  } else value(`${(g.power / 100).toFixed(2)}/4.00`, vL, rows[3], '#ffb0b0');
+  value(padScore(g.hiScore), vR, rows[0], '#d8d0ff');
+  value(padScore(g.score), vR, rows[1]);
+  value(String(g.graze), vR, rows[2]);
+  const next = EXTEND_POINTS[g.extendIdx];
+  value(next ? `${g.pointItems}/${next}` : String(g.pointItems), vR, rows[3], '#b0c8ff');
+  drawTouchButtons(ctx, TOUCH_BUTTONS_TALL);
+  ctx.font = `10px ${FONT_NUM}`;
+  ctx.textAlign = 'right';
+  ctx.fillStyle = 'rgba(220,210,255,0.6)';
+  ctx.fillText(`${Game.fps.toFixed(1)}fps`, 418, 541);
+  if (Sound.muted) { ctx.font = `9px ${FONT_NUM}`; ctx.fillText('♪ミュート', 418, 526); } // 左のグレイズの数字にかからない大きさ
+}
+
+function drawSidePanel(ctx, g) {
+  blitPanel(ctx, getPanelCache(g));
+  if (Game.view === VIEW_TALL) { drawTallPanel(ctx, g); return; }
+  const vx = 626;
+  ctx.textBaseline = 'middle';
+
   const value = (t, y, color = '#ffffff') => {
-    ctx.font = `700 18px ${FONT_EN}`;
-    ctx.fillStyle = color;
-    drawDigits(ctx, t, vx, y, 10.5, 'right');
+    ctx.font = `700 16px ${FONT_NUM}`;
+    ctx.textAlign = 'center';
+    strokeDigits(ctx, t, vx, y, 10.5, 'right', color, 'rgba(0,0,0,0.75)', 2.5);
   };
 
-  label('ハイスコア', 88); value(padScore(g.hiScore), 88, '#d8d0ff');
-  label('スコア', 112); value(padScore(g.score), 112);
+  value(padScore(g.hiScore), 88, '#d8d0ff');
+  value(padScore(g.score), 112);
 
-  label('残り人数', 150);
-  drawStarIcons(ctx, Math.max(0, g.lives), 500, 150, '#ff6fb8');
-  label('ボム', 176);
-  drawStarIcons(ctx, g.bombs, 500, 176, '#6af09a');
+  drawStarIcons(ctx, Math.max(0, g.lives), 507, 150, '#ff6fb8');
+  drawStarIcons(ctx, g.bombs, 507, 176, '#6af09a');
 
-  label('霊力', 214);
   if (g.power >= 400) {
     ctx.font = `italic 700 18px ${FONT_EN}`;
     ctx.textAlign = 'right';
     ctx.fillStyle = '#ffe070';
     ctx.fillText('MAX', vx, 214);
   } else value(`${(g.power / 100).toFixed(2)}/4.00`, 214, '#ffb0b0');
-  label('グレイズ', 238); value(String(g.graze), 238);
-  label('点', 262);
+  value(String(g.graze), 238);
   const next = EXTEND_POINTS[g.extendIdx];
   value(next ? `${g.pointItems}/${next}` : String(g.pointItems), 262, '#b0c8ff');
 
-  if (Input.isTouch) {
-    if (!Party.active) drawLogo(ctx, 528, 318, 22);
-    for (const b of TOUCH_BUTTONS) {
-      const on = b.toggle ? Input.virtual[b.action] : Input.held[b.action];
-      ctx.fillStyle = on ? 'rgba(255,220,150,0.35)' : 'rgba(255,255,255,0.08)';
-      ctx.strokeStyle = 'rgba(214,186,120,0.8)';
-      ctx.lineWidth = 1.2;
-      ctx.beginPath();
-      ctx.roundRect ? ctx.roundRect(b.x, b.y, b.w, b.h, 8) : ctx.rect(b.x, b.y, b.w, b.h);
-      ctx.fill(); ctx.stroke();
-      ctx.font = `700 ${b.id === 'pause' ? 14 : 18}px ${FONT_JP}`;
-      ctx.textAlign = 'center';
-      ctx.fillStyle = '#fff';
-      ctx.fillText(b.label, b.x + b.w / 2, b.y + b.h / 2);
-    }
-  } else if (!Party.active) {
-    drawLogo(ctx, 528, 404, 30);
-  }
+  if (Input.isTouch) drawTouchButtons(ctx, TOUCH_BUTTONS);
 
-  ctx.font = `12px ${FONT_EN}`;
+  ctx.font = `11px ${FONT_NUM}`;
   ctx.textAlign = 'right';
   ctx.fillStyle = 'rgba(220,210,255,0.6)';
   ctx.fillText(`${Game.fps.toFixed(1)}fps`, 634, 470);
@@ -6969,6 +7309,36 @@ function drawSidePanel(ctx, g) {
 // ------------------------------------------------------------
 //  フィールド内
 // ------------------------------------------------------------
+// 面のはじめ（stageFrame 60〜330）に、アイテム自動回収ライン（POC_LINE）を破線と字で知らせる。ボスだけを試すときは出さない
+function drawPocGuide(ctx, g) {
+  const f = g.stageFrame;
+  if (f < 60 || f > 330 || g.opts.bossTest) return;
+  const a = 0.55 * Math.min(1, (f - 60) / 30, (330 - f) / 30);
+  ctx.save();
+  ctx.strokeStyle = ctx.fillStyle = `rgba(255,232,170,${a})`;
+  ctx.lineWidth = 1;
+  ctx.setLineDash([6, 5]);
+  ctx.beginPath(); ctx.moveTo(0, POC_LINE + 0.5); ctx.lineTo(FIELD_W, POC_LINE + 0.5); ctx.stroke();
+  ctx.font = `10px ${FONT_JP}`;
+  ctx.textAlign = 'right';
+  ctx.textBaseline = 'alphabetic';
+  ctx.fillText('ここより上でアイテム自動回収', FIELD_W - 6, POC_LINE - 4);
+  ctx.restore();
+}
+
+// 喰らいボムの残り時間：自機のまわりで縮む輪
+function drawDeathbombRing(ctx, p) {
+  if (p.state !== 'hit') return;
+  ctx.save();
+  ctx.strokeStyle = 'rgba(255,154,216,0.9)';
+  ctx.lineWidth = 2.5;
+  ctx.beginPath(); ctx.arc(p.x, p.y, 12 + 44 * (p.timer / p.type.deathbomb), 0, TAU); ctx.stroke();
+  ctx.restore();
+}
+
+// 体力ゲージに出す割合（攻撃のはじめは 0 から 30 フレームで満タンまで伸びる）。GameScene.update でも使う
+function bossHpRate(b) { return Math.min(clamp(b.hp / b.maxHp, 0, 1), (b.phaseFrame ?? 99) / 30); }
+
 function drawBossHud(ctx, g) {
   const b = g.boss;
   if (!b || !b.alive || !g.bossPhases) return;
@@ -6991,19 +7361,31 @@ function drawBossHud(ctx, g) {
     const w = FIELD_W - 60;
     ctx.fillStyle = 'rgba(0,0,0,0.5)';
     ctx.fillRect(6, 20, w, 4);
-    const k = clamp(b.hp / b.maxHp, 0, 1);
     const grad = ctx.createLinearGradient(6, 0, 6 + w, 0);
     grad.addColorStop(0, '#ff8a8a');
     grad.addColorStop(1, '#ffffff');
+    // 減ったぶんは、赤く残ってから追いつく（hpShow は GameScene.update で進める）
+    const kk = bossHpRate(b);
+    ctx.fillStyle = 'rgba(255,60,70,0.75)';
+    ctx.fillRect(6, 20, w * (b.hpShow ?? kk), 4);
     ctx.fillStyle = grad;
-    ctx.fillRect(6, 20, w * k, 4);
+    ctx.fillRect(6, 20, w * kk, 4);
+    ctx.strokeStyle = 'rgba(255,255,255,0.35)';
+    ctx.lineWidth = 1;
+    ctx.strokeRect(5.5, 19.5, w + 1, 5);
   }
-  // 残り時間
+  // 残り時間（10秒からは、秒が変わるたびに少し大きくなって戻る）
   if (ph) {
     const sec = Math.max(0, Math.ceil(b.timer / 60));
-    ctx.font = `700 22px ${FONT_EN}`;
+    const since = sec * 60 - b.timer; // その秒になってからのフレーム数
+    const s = !b.phaseOver && sec > 0 && sec <= 10 && since < 12 ? lerp(1.3, 1, since / 12) : 1;
+    ctx.save();
+    ctx.translate(FIELD_W - 6, 16);
+    ctx.scale(s, s);
+    ctx.font = `700 20px ${FONT_NUM}`;
     ctx.textAlign = 'right';
-    strokeText(ctx, String(sec).padStart(2, '0'), FIELD_W - 6, 18, sec <= 5 ? '#ff7070' : sec <= 10 ? '#ffd0a0' : '#ffffff', 'rgba(0,0,0,0.9)', 3);
+    strokeText(ctx, String(sec).padStart(2, '0'), 0, 0, sec <= 5 ? '#ff7070' : sec <= 10 ? '#ffd0a0' : '#ffffff', 'rgba(0,0,0,0.9)', 3);
+    ctx.restore();
   }
   // 敵の位置（隠れ鬼で隠れているあいだは出さない）
   if (b.disguise) return;
@@ -7025,10 +7407,11 @@ function drawSpellName(ctx, g) {
   ctx.font = `bold 14px ${FONT_JP}`;
   const w = ctx.measureText(sp.name).width;
   const x = FIELD_W - 8;
-  // ボスや自機が重なっている時は薄くする
+  // ボスや自機が重なっている時は薄くする（濃さ sp.cover は GameScene.update で進める）
   const b = g.boss, p = g.player;
-  const covered = t >= 1 && ((b && b.y < 118 && b.x > x - w - 70) || (p.y < 90 && p.x > x - w - 50));
-  ctx.globalAlpha = Math.min(1, f / 15) * (covered ? 0.4 : 1);
+  sp.covered = t >= 1 && !!((b && b.y < 96 && b.x > x - w - 40) || (p.y < 90 && p.x > x - w - 50));
+  const fade = Math.min(1, f / 15), ta = fade * (1 - 0.45 * sp.cover);
+  ctx.globalAlpha = fade * (1 - 0.75 * sp.cover);
   const grad = ctx.createLinearGradient(x - w - 40, 0, x, 0);
   grad.addColorStop(0, 'rgba(40,20,80,0)');
   grad.addColorStop(0.3, 'rgba(40,20,80,0.75)');
@@ -7037,11 +7420,12 @@ function drawSpellName(ctx, g) {
   ctx.fillRect(x - w - 40, y - 11, w + 46, 22);
   ctx.fillStyle = 'rgba(255,230,160,0.8)';
   ctx.fillRect(x - w - 20, y + 10, w + 26, 1);
+  ctx.globalAlpha = ta;
   ctx.textAlign = 'right';
   ctx.textBaseline = 'middle';
   strokeText(ctx, sp.name, x, y, '#ffffff', 'rgba(60,0,60,0.9)', 3);
   if (t >= 1) {
-    ctx.font = `600 11px ${FONT_EN}`;
+    ctx.font = `600 10px ${FONT_NUM}`;
     const bonus = g.spellFailed ? 'Failed' : padScore(g.spellBonus, 8);
     const hist = `History ${sp.history.got}/${sp.history.tried}`;
     strokeText(ctx, `Bonus ${bonus}   ${hist}`, x, y + 20, g.spellFailed ? '#a0a0b8' : '#ffe8b0', 'rgba(0,0,0,0.9)', 2.5);
@@ -7148,13 +7532,21 @@ function drawMessages(ctx, g) {
   g.messages.forEach((m, i) => {
     const a = m.frame < 10 ? m.frame / 10 : m.frame > m.life - 20 ? (m.life - m.frame) / 20 : 1;
     ctx.globalAlpha = Math.max(0, a);
-    const y = 120 + i * 44;
-    ctx.font = `italic 700 20px ${FONT_EN}`;
+    const y = 162 + i * 46;
+    ctx.save();
+    if (m.pop && m.frame < 12) { // スペルカードを取ったとき：1.35倍で出て、12フレームで縮んで止まる
+      const s = lerp(1.35, 1, m.frame / 12);
+      ctx.translate(FIELD_W / 2, y);
+      ctx.scale(s, s);
+      ctx.translate(-FIELD_W / 2, -y);
+    }
+    ctx.font = `italic 700 24px ${FONT_EN}`;
     strokeText(ctx, m.text, FIELD_W / 2, y, m.color, 'rgba(0,0,0,0.85)', 4);
     if (m.sub) {
-      ctx.font = `700 16px ${FONT_EN}`;
-      strokeText(ctx, m.sub, FIELD_W / 2, y + 20, '#ffffff', 'rgba(0,0,0,0.85)', 3);
+      ctx.font = `700 15px ${FONT_NUM}`;
+      strokeText(ctx, m.sub, FIELD_W / 2, y + 22, '#ffffff', 'rgba(0,0,0,0.85)', 3);
     }
+    ctx.restore();
   });
   ctx.globalAlpha = 1;
 
@@ -7189,7 +7581,7 @@ function drawMessages(ctx, g) {
     strokeText(ctx, 'Stage Clear!!', FIELD_W / 2, 182, '#ffe080', 'rgba(0,0,0,0.9)', 4);
     ctx.font = `600 14px ${FONT_JP}`;
     strokeText(ctx, 'クリアボーナス', FIELD_W / 2, 214, '#e0d8ff', 'rgba(0,0,0,0.9)', 3);
-    ctx.font = `700 20px ${FONT_EN}`;
+    ctx.font = `700 18px ${FONT_NUM}`;
     ctx.fillStyle = '#fff';
     drawDigits(ctx, padScore(g.clearInfo.bonus), FIELD_W / 2, 238, 12, 'center');
     ctx.globalAlpha = 1;
@@ -7425,7 +7817,10 @@ class GameScene {
     this.startStage(startStage);
   }
 
-  enter() { Input.setTouchButtons(TOUCH_BUTTONS); }
+  // タイトルへ戻るときに選んでおく項目（遊んだ種類）
+  get titleItem() { return this.extra ? 'extra' : this.chokotto ? 'chokotto' : this.practice ? 'practice' : 'start'; }
+
+  enter() { Input.setTouchButtons(touchButtons()); }
   exit() { Input.setTouchButtons([]); }
 
   resetStageState() {
@@ -7438,6 +7833,7 @@ class GameScene {
     this.boss = null;
     this.bossPhases = null;
     this.bossPhaseIdx = 0;
+    this.bossDying = false;                   // 撃破の前ぶれのあいだ（自機は被弾しない）
     this.dialogue = null;
     this.cutin = null;
     this.kyou = null;                         // エキストラの凶方（js/extra.js の setKyou）
@@ -7614,7 +8010,7 @@ class GameScene {
           this.damageEnemy(e, s.dmg);
           s.alive = false;
           if (s.kind === 'missile') Fx.explosion(s.x, s.y, 'rgba(120,255,150,0.6)', 0.6);
-          else Fx.hit(s.x, s.y);
+          else Fx.hit(s.x, s.y, PSHOT_ART[s.kind].hit);
           break;
         }
       }
@@ -7624,7 +8020,7 @@ class GameScene {
           this.damageEnemy(boss, s.dmg);
           s.alive = false;
           if (s.kind === 'missile') Fx.explosion(s.x, s.y, 'rgba(120,255,150,0.6)', 0.6);
-          else Fx.hit(s.x, s.y);
+          else Fx.hit(s.x, s.y, PSHOT_ART[s.kind].hit);
         }
       }
     }
@@ -7653,7 +8049,15 @@ class GameScene {
     if (this.bgmTitle) this.bgmTitle.frame++;
     if (this.bombName) this.bombName.frame++;
     if (this.clearInfo) this.clearInfo.frame++;
-    if (this.spell) this.spell.frame++;
+    if (this.spell) {
+      this.spell.frame++;
+      // ボスや自機と本当に重なるあいだは、スペル名をなめらかに薄くする（重なりは描画で調べて sp.covered に入れる）
+      this.spell.cover += ((this.spell.covered ? 1 : 0) - this.spell.cover) * 0.12;
+    }
+    if (this.boss) { // 体力ゲージ：減ったぶんは赤く残ってから追いつく
+      const b = this.boss, kk = bossHpRate(b);
+      b.hpShow = b.hpShow >= kk ? b.hpShow + (kk - b.hpShow) * 0.05 : kk;
+    }
     if (this.cutin && ++this.cutin.frame > 90) this.cutin = null;
     if (this.shake > 0) this.shake--;
     if (this.flash && (this.flash.a -= 0.03) <= 0) this.flash = null;
@@ -7666,7 +8070,7 @@ class GameScene {
   checkPlayerCollision() {
     const p = this.player;
     if (p.state !== 'normal') return;
-    const canHit = p.invuln === 0 && !this.cheat && !Cheats.on.invincible; // キー「Y」：無敵（被弾しない）
+    const canHit = p.invuln === 0 && !this.bossDying && !this.cheat && !Cheats.on.invincible; // キー「Y」：無敵（被弾しない）
     const canGraze = p.invuln === 0;
     const hr = p.hitR;
     for (const b of this.bullets.list) {
@@ -7795,7 +8199,9 @@ class GameScene {
     if (this.power >= 400) { this.score += 5000; return; }
     const before = Math.floor(this.power / 100);
     this.power = Math.min(400, this.power + n);
-    if (Math.floor(this.power / 100) > before) {
+    const after = Math.floor(this.power / 100);
+    if (after > before) {
+      Fx.powerUp(this.player, before, after); // 増えたオプションが分かるように、輪と小さな光を出す
       // 霊力が上がったときの音は鳴らさない（2.20.6 でユーザーの指定「霊力上昇時の効果音はすべて削除」。2.17.0〜2.20.5 は「c」、その前は合成音。Full Power のときも）
       if (this.power >= 400) {
         this.msg('Full Power Mode!!', '#ffd060');
@@ -7811,8 +8217,10 @@ class GameScene {
   }
 
   msg(text, color = '#ffffff', sub = null, life = 150) {
-    this.messages.push({ text, color, sub, frame: 0, life });
+    const m = { text, color, sub, frame: 0, life };
+    this.messages.push(m);
     if (this.messages.length > 3) this.messages.shift();
+    return m;
   }
   showBgmTitle(id) { if (SONGS[id]) this.bgmTitle = { text: songTitle(id), frame: 0 }; }
   showBombName(text) { this.bombName = { text, frame: 0 }; }
@@ -7872,10 +8280,12 @@ class GameScene {
     this.pauseSel = 0;
     this.pauseFrame = 0;
     Sound.se('pause');
-    if (Sound.ctx && Sound.bgmBus) Sound.bgmBus.gain.value = Sound.muted ? 0 : Sound.bgmVolume * 0.3;
+    Sound.duck = 0.35; // BGM を小さくする（画面が変わると Game.setScene が戻す）
+    Sound.applyVolume();
   }
   closePause() {
     this.paused = false;
+    Sound.duck = 1;
     Sound.applyVolume();
   }
   updatePause() {
@@ -7890,12 +8300,10 @@ class GameScene {
       Sound.se('ok');
       if (this.pauseSel === 0) this.closePause();
       else if (this.pauseSel === 1) {
-        Sound.applyVolume();
         Game.setScene(new GameScene({ ...this.opts, seed: undefined }));
       } else {
         this.saveHiScore();
-        Sound.applyVolume();
-        Game.setScene(new TitleScene());
+        Game.setScene(new TitleScene(this.titleItem));
       }
     }
   }
@@ -7952,22 +8360,27 @@ class GameScene {
     if (spell) {
       this.spellsSeen++;
       this.spellBonus = base;
-      this.spell = { name: ph.name, frame: 0, history: SpellHistory.get(ph.name) };
+      this.spell = { name: ph.name, frame: 0, history: SpellHistory.get(ph.name), cover: 0, covered: false };
       SpellHistory.bump(ph.name, 'tried');
       Sound.se('spell');
       this.cutin = { id: boss.id, frame: 0 };
+      Fx.spellStart(boss.x, boss.y, boss.circleColor);
       this.spellBgKind = boss.def.spellBg || null;
     } else {
       this.spell = null;
       this.spellBgKind = null;
     }
     boss.tasks.clear();
+    boss.phaseFrame = 0; // 体力ゲージが伸びる演出（js/hud.js の bossHpRate）
+    boss.hpShow = 0;
+    boss.phaseOver = false;
     this.tilt = 0;
     boss.tasks.add(ph.script(boss, this));
     let result = 'timeout';
     for (;;) {
       yield;
       boss.timer--;
+      boss.phaseFrame++;
       if (spell && !this.spellFailed) {
         this.spellBonus = Math.floor((base * (0.5 + 0.5 * boss.timer / totalTime)) / 10) * 10;
       }
@@ -7975,6 +8388,7 @@ class GameScene {
       if (!ph.survival && boss.hp <= 0) { result = 'defeated'; break; }
       if (boss.timer <= 0) break;
     }
+    boss.phaseOver = true; // 残り時間の数字の伸び縮みを止める
     boss.tasks.clear();
     boss.moveTask = null;
     boss.untouchable = true;
@@ -7989,7 +8403,8 @@ class GameScene {
     if (result === 'defeated') {
       this.score += 100000;
       Sound.se('kill');
-      Fx.explosion(boss.x, boss.y, 'rgba(255,220,255,0.8)', 2.5);
+      Fx.phaseBreak(boss.x, boss.y, boss.circleColor, spell);
+      if (!last) { this.shake = Math.max(this.shake, spell ? 14 : 8); this.flash = { color: '255,255,255', a: spell ? 0.3 : 0.16 }; }
       if (!last) dropItems(boss.x, boss.y, spell ? { power: 6, point: 8 } : { power: 4, point: 4 });
     } else {
       Sound.se('clear');
@@ -8000,7 +8415,7 @@ class GameScene {
         this.score += this.spellBonus;
         this.spellsGot++;
         SpellHistory.bump(ph.name, 'got');
-        this.msg('Get Spell Card Bonus!!', '#ffe070', padScore(this.spellBonus, 8));
+        this.msg('Get Spell Card Bonus!!', '#ffe070', padScore(this.spellBonus, 8)).pop = true; // 大きく出て、縮んで止まる
         Sound.se('bonus');
       } else {
         this.msg('Bonus Failed', '#a0a8c0');
@@ -8022,8 +8437,21 @@ class GameScene {
       this.boss = null;
       return;
     }
+    // 撃破の前ぶれ：大きな爆発の前に、ボスが震えて小さな爆発が続く（中ボスには出さない）。
+    // 弾とレーザーは消えているが、子分があとから撃つことがあるので、このあいだ自機は被弾しないようにする
+    if (!boss.mid) {
+      this.bossDying = true;
+      for (let f = 0; f < 36; f++) {
+        if (f % 6 === 0) Fx.explosion(boss.x + frand(-26, 26), boss.y + frand(-30, 30), `rgba(${boss.circleColor},0.8)`, 1.1);
+        boss.quakeX = frand(-2, 2); // 震えは描く位置だけ（boss.x は動かさない）
+        boss.quakeY = frand(-2, 2);
+        this.shake = Math.max(this.shake, 4);
+        yield;
+      }
+      this.bossDying = false;
+    }
     Sound.se('bossdie');
-    Fx.bossExplosion(boss.x, boss.y);
+    Fx.bossExplosion(boss.x, boss.y, boss.circleColor);
     this.shake = 40;
     this.flash = { color: '255,255,255', a: 0.9 };
     dropItems(boss.x, boss.y, boss.def.finalDrops || { power: 10, point: 14, bigpower: 1 });
@@ -8038,13 +8466,16 @@ class GameScene {
   // ---------------- 描画 ----------------
   draw(ctx) {
     ctx.fillStyle = '#000';
-    ctx.fillRect(0, 0, SCREEN_W, SCREEN_H);
+    ctx.fillRect(Game.view.x, Game.view.y, Game.view.w, Game.view.h);
     ctx.save();
     ctx.beginPath();
     ctx.rect(FIELD_X, FIELD_Y, FIELD_W, FIELD_H);
     ctx.clip();
     const sh = this.shake > 0 ? Math.min(this.shake, 8) * 0.5 : 0;
     ctx.translate(FIELD_X + (sh ? frand(-sh, sh) : 0), FIELD_Y + (sh ? frand(-sh, sh) : 0));
+    // 画面が揺れているあいだは、背景をほんの少し大きく描いて、端に黒いすき間を出さない
+    ctx.save();
+    if (sh && !this.tilt) { ctx.translate(FIELD_W / 2, FIELD_H / 2); ctx.scale(1.025, 1.025); ctx.translate(-FIELD_W / 2, -FIELD_H / 2); }
     // 床が傾くスペル（G.tilt）では、背景を傾けて見せる
     if (this.tilt) {
       ctx.save();
@@ -8060,9 +8491,11 @@ class GameScene {
       drawSpellBG(ctx, this.lastSpellBg, this.frame);
       ctx.globalAlpha = 1;
     }
+    ctx.restore();
     // 背景を暗く・色をうすくして、弾と見分けやすくする（2.21.0。js/backgrounds.js の drawBgVeil）
     drawBgVeil(ctx, this.bg, this.lastSpellBg, this.spellBgAlpha);
     if (this.kyou) drawKyouEdge(ctx, this);
+    drawPocGuide(ctx, this); // 面のはじめに、アイテム自動回収ラインを知らせる
     drawPlayerCutin(ctx, this);
     if (this.boss) this.boss.draw(ctx);
     for (const e of this.enemies) e.draw(ctx);
@@ -8070,11 +8503,15 @@ class GameScene {
     for (const s of this.shots) s.draw(ctx);
     if (this.player.bomb) this.player.bomb.draw(ctx);
     for (const b of this.player.extraBombs) b.draw(ctx);
+    // 被弾して、まだボムで助かるあいだ（喰らいボム）は、全体を赤黒くする。自機と敵の弾はこのあとに描くので、暗くならない
+    if (this.player.state === 'hit') { ctx.fillStyle = 'rgba(70,0,34,0.30)'; ctx.fillRect(-8, -8, FIELD_W + 16, FIELD_H + 16); }
     this.player.draw(ctx);
+    Fx.draw(ctx, 1); // 撃破・命中の光は、敵の弾より下に描く
     for (const l of this.lasers) l.draw(ctx);
     this.bullets.draw(ctx);
     this.player.drawHitbox(ctx);
-    Fx.draw(ctx);
+    drawDeathbombRing(ctx, this.player);
+    Fx.draw(ctx, 0);
     if (this.kyou) drawKyouDial(ctx, this);
     drawCutin(ctx, this);
     drawBossHud(ctx, this);
@@ -8085,9 +8522,9 @@ class GameScene {
     drawMessages(ctx, this);
     if (this.flash) {
       ctx.fillStyle = `rgba(${this.flash.color},${Math.max(0, this.flash.a)})`;
-      ctx.fillRect(0, 0, FIELD_W, FIELD_H);
+      ctx.fillRect(-8, -8, FIELD_W + 16, FIELD_H + 16); // 画面が揺れているときも、端に黒いすき間を出さない
     }
-    if (this.paused) drawFieldMenu(ctx, '一時停止', ['ゲームを再開', '最初からやり直す', 'タイトルに戻る'], this.pauseSel, 'Esc / X で再開');
+    if (this.paused) drawFieldMenu(ctx, '一時停止', ['ゲームを再開', '最初からやり直す', 'タイトルに戻る'], this.pauseSel, Input.isTouch ? 'タップで選択' : 'Esc / X で再開');
     if (this.continueMenu) drawFieldMenu(ctx, '満身創痍', ['コンティニューする', 'あきらめる'], this.continueMenu.sel, `コンティニューはあと ${MAX_CONTINUES - this.continues} 回`);
     ctx.restore();
     drawSidePanel(ctx, this);
@@ -12299,8 +12736,12 @@ class MenuBG {
     this.t = 0;
     const r = new RNG(20251022); // 見た目が毎回同じになるようにシードを固定する
     this.clouds = [];
+    // 雲は別の乱数で作る（雲の描き方を変えても、屋敷や家並みの形が変わらないように）。前の雲が使っていた 217 回ぶんは空送りする
+    const rc = new RNG(7);
+    for (let i = 0; i < 217; i++) r.next();
     for (let i = 0; i < 7; i++) {
-      this.clouds.push({ img: MenuBG.makeCloud(r, 90 + r.next() * 110), x: r.next() * (SCREEN_W + 200) - 100, y: 20 + r.next() * 190, v: 0.06 + r.next() * 0.14 });
+      const w = 90 + ((i * 0.37 + 0.15) % 1) * 120;
+      this.clouds.push({ img: MenuBG.makeCloud(rc, w), w, x: (i / 7) * (SCREEN_W + 200) - 100 + rc.next() * 60, y: 14 + ((i * 0.61) % 1) * 190, v: 0.05 + (w / 210) * 0.12 });
     }
     this.birds = [];
     this.far = MenuBG.makeFar(r);
@@ -12310,20 +12751,34 @@ class MenuBG {
 
   // もくもくとした雲（下側だけ少し青くかげらせる）
   static makeCloud(r, w) {
-    const h = w * 0.5;
-    const c = makeCanvas(Math.ceil(w), Math.ceil(h));
+    const h = w * 0.62;
+    const c = makeCanvas(Math.ceil(w * 2), Math.ceil(h * 2)); // 2倍の細かさで描く
     const x = c.getContext('2d');
-    const puffs = [];
-    for (let i = 0; i < 9; i++) {
-      const px = w * (0.15 + 0.7 * (i / 8)) + (r.next() - 0.5) * w * 0.08;
-      const pr = w * (0.1 + r.next() * 0.1) * (1 - Math.abs(i / 8 - 0.5) * 0.9);
-      puffs.push([px, h * 0.68 - pr * (0.4 + r.next() * 0.6), pr]);
+    x.scale(2, 2);
+    const base = h * 0.8, puffs = [];
+    // まん中ほど大きいこぶを並べ、上にも小さなこぶを足す。こぶの上端がキャンバスからはみ出さないようにする
+    for (let i = 0; i < 11; i++) {
+      const u = i / 10, mid = 1 - Math.abs(u - 0.5) * 1.5;
+      const pr = w * (0.075 + 0.075 * mid + r.next() * 0.03);
+      const px = w * (0.14 + 0.72 * u) + (r.next() - 0.5) * w * 0.05;
+      const py = Math.max(pr + 2, base - pr * (0.35 + r.next() * 0.35) - h * 0.26 * Math.max(0, mid) * r.next());
+      puffs.push([px, py, pr]);
     }
-    x.fillStyle = 'rgba(180,205,235,0.9)';
-    for (const [px, py, pr] of puffs) { x.beginPath(); x.arc(px, py + pr * 0.25, pr, 0, TAU); x.fill(); }
-    x.fillStyle = '#ffffff';
-    for (const [px, py, pr] of puffs) { x.beginPath(); x.arc(px, py, pr * 0.92, 0, TAU); x.fill(); }
-    x.fillRect(w * 0.15, h * 0.6, w * 0.7, h * 0.08);
+    // 底のすき間をうめる、同じ高さのこぶ
+    for (let i = 0; i < 7; i++) puffs.unshift([w * (0.17 + 0.66 * (i / 6)), base - w * 0.035, w * 0.085]);
+    x.save();
+    // 底は平ら（ほんの少し丸い）
+    x.beginPath(); x.rect(0, 0, w, base + h * 0.06); x.clip();
+    const lay = (dy, k, style) => { x.fillStyle = style; for (const [px, py, pr] of puffs) { x.beginPath(); x.arc(px, py + pr * dy, pr * k, 0, TAU); x.fill(); } };
+    lay(0.16, 1, '#b4cbe6');       // かげ
+    lay(0, 0.97, '#e6effa');       // 中間
+    lay(-0.1, 0.86, '#ffffff');    // 日の当たるところ
+    x.restore();
+    // 底のほうを、うっすら青くとかす
+    x.globalCompositeOperation = 'source-atop';
+    const g = x.createLinearGradient(0, h * 0.35, 0, h * 0.88);
+    g.addColorStop(0, 'rgba(150,182,220,0)'); g.addColorStop(1, 'rgba(150,182,220,0.7)');
+    x.fillStyle = g; x.fillRect(0, 0, w, h);
     return c;
   }
 
@@ -12491,7 +12946,7 @@ class MenuBG {
     this.t++;
     for (const cl of this.clouds) {
       cl.x += cl.v;
-      if (cl.x > SCREEN_W + 20) cl.x = -cl.img.width - 20;
+      if (cl.x > SCREEN_W + 20) cl.x = -cl.w - 20;
     }
     // ときどき鳥（からす）が横切る
     if (Math.random() < 1 / 260) {
@@ -12520,7 +12975,7 @@ class MenuBG {
     ctx.fillStyle = sg;
     ctx.fillRect(0, 0, 260, 230);
     // 雲
-    for (const cl of this.clouds) ctx.drawImage(cl.img, cl.x, cl.y);
+    for (const cl of this.clouds) ctx.drawImage(cl.img, cl.x, cl.y, cl.w, cl.w * 0.62);
     ctx.drawImage(this.far, 0, 0);
     // 屋敷の影（窓の灯りがゆらぐ）
     ctx.drawImage(this.mansion, 0, 0);
@@ -12606,7 +13061,7 @@ function drawMenuList(ctx, items, sel, x, y, gap, o = {}) {
     ctx.font = `${on ? 700 : 500} ${o.size || 19}px ${FONT_JP}`;
     ctx.textAlign = o.align || 'left';
     const px = x + (on ? (o.shift ?? 10) : 0);
-    const col = disabled ? (on ? '#8c86ac' : '#5a5478') : on ? '#fff3c8' : '#a8a0cc';
+    const col = disabled ? (on ? '#a49ec4' : '#7a749c') : on ? '#fff3c8' : '#e2dcff';
     if (on) {
       ctx.save();
       ctx.shadowColor = disabled ? 'rgba(0,0,0,0)' : 'rgba(255,220,140,0.9)';
@@ -12622,10 +13077,10 @@ function drawMenuList(ctx, items, sel, x, y, gap, o = {}) {
       ctx.fill();
       ctx.restore();
     } else {
-      strokeText(ctx, label, px, y + i * gap, col, 'rgba(20,10,40,0.9)', 3, o.maxW);
+      strokeText(ctx, label, px, y + i * gap, col, 'rgba(18,10,44,0.92)', 4, o.maxW);
     }
-    const w = o.hitW || 220;
-    rects.push({ x: o.align === 'center' ? x - w / 2 : x - 20, y: y + i * gap - gap / 2, w, h: gap });
+    const w = o.hitW || 220, h = o.hitH || gap;
+    rects.push({ x: o.align === 'center' ? x - w / 2 : x - 20, y: y + i * gap - h / 2, w, h });
   });
   return rects;
 }
@@ -12744,6 +13199,11 @@ class TitleScene {
     ctx.font = `italic 600 24px ${FONT_EN}`;
     strokeText(ctx, GAME_INFO.subtitle, 420, 184, '#ecd9a0', 'rgba(30,20,50,0.8)', 4);
     ctx.restore();
+    // 項目の後ろをやわらかく暗くして、屋敷や家並みの上でも読めるようにする
+    const mg = ctx.createLinearGradient(400, 0, 640, 0);
+    mg.addColorStop(0, 'rgba(14,10,40,0)'); mg.addColorStop(0.25, 'rgba(14,10,40,0.5)'); mg.addColorStop(1, 'rgba(14,10,40,0.62)');
+    ctx.fillStyle = mg;
+    ctx.fillRect(400, 204, 240, 226);
     this.rects = drawMenuList(ctx, this.items, this.sel, 440, 222, 27); // 8 項目（2.22.0 で1つ増えたので、すこし詰めた。前は 232 から 30 おき）
     ctx.globalAlpha = 1;
     ctx.textAlign = 'left';
@@ -12824,9 +13284,9 @@ class DifficultyScene {
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
       ctx.font = `italic 700 ${on ? 34 : 28}px ${FONT_EN}`;
-      strokeText(ctx, DIFF_NAMES[i], SCREEN_W / 2, y + 30, on ? DIFF_COLORS[i] : '#8a84a8', 'rgba(0,0,0,0.8)', 3);
+      strokeText(ctx, DIFF_NAMES[i], SCREEN_W / 2, y + 30, on ? DIFF_COLORS[i] : '#b4acd6', 'rgba(0,0,0,0.8)', 3);
       ctx.font = `13px ${FONT_JP}`;
-      ctx.fillStyle = on ? '#f0eaff' : '#8a84a8';
+      ctx.fillStyle = on ? '#f0eaff' : '#aaa2cc';
       ctx.fillText(DIFF_DESC[i], SCREEN_W / 2, y + 58);
     }
     drawBackButton(ctx);
@@ -12901,18 +13361,18 @@ class CharacterScene {
       ctx.fillStyle = '#d0c8f0';
       ctx.fillText(CHARA_INFO[id].title, tx, y + 36);
       ctx.font = `800 22px ${FONT_JP}`;
-      strokeText(ctx, CHARA_INFO[id].name, tx, y + 62, on ? pt.color : '#b0a8d0', 'rgba(0,0,0,0.8)', 3);
+      strokeText(ctx, CHARA_INFO[id].name, tx, y + 62, on ? pt.color : '#b4acd6', 'rgba(0,0,0,0.8)', 3);
       ctx.font = `12px ${FONT_JP}`;
-      ctx.fillStyle = on ? '#f0eaff' : '#9890b8';
+      ctx.fillStyle = on ? '#f0eaff' : '#aaa2cc';
       wrapText(ctx, pt.desc, 140).forEach((ln, k) => ctx.fillText(ln, tx, y + 96 + k * 18));
       ctx.font = `12px ${FONT_JP}`;
-      ctx.fillStyle = on ? '#ffe8b0' : '#8a84a8';
+      ctx.fillStyle = on ? '#ffe8b0' : '#b4acd6';
       ctx.fillText('ショット', x + 20, y + 262);
-      ctx.fillStyle = on ? '#f0eaff' : '#9890b8';
+      ctx.fillStyle = on ? '#f0eaff' : '#aaa2cc';
       pt.shotDesc.forEach((s, k) => ctx.fillText(s, x + 30, y + 282 + k * 18));
-      ctx.fillStyle = on ? '#ffe8b0' : '#8a84a8';
+      ctx.fillStyle = on ? '#ffe8b0' : '#b4acd6';
       ctx.fillText('ボム', x + 20, y + 326);
-      ctx.fillStyle = on ? '#f0eaff' : '#9890b8';
+      ctx.fillStyle = on ? '#f0eaff' : '#aaa2cc';
       ctx.fillText(pt.bombName, x + 30, y + 344);
     });
     ctx.textAlign = 'center';
@@ -12931,7 +13391,9 @@ class StageSelectScene {
   constructor(diff, charId) {
     this.diff = diff;
     this.charId = charId;
-    this.sel = 0;
+    // 前に選んだ面から始める（記録がないときや範囲の外は1面）
+    const last = Store.get('lastStage', 0);
+    this.sel = Number.isInteger(last) && last >= 0 && last < MAIN_STAGE_COUNT ? last : 0;
     this.frame = 0;
     this.rects = [];
   }
@@ -12944,6 +13406,7 @@ class StageSelectScene {
     if ((Input.pressed('shot') || tap >= 0) && this.frame > 8) {
       if (!STAGES[this.sel]) { Sound.se('cancel'); return; }
       Sound.se('ok');
+      Store.set('lastStage', this.sel);
       Game.setScene(new GameScene({ difficulty: this.diff, character: this.charId, stage: this.sel, practice: true }));
     } else if (backPressed()) {
       Sound.se('cancel');
@@ -12961,12 +13424,11 @@ class StageSelectScene {
     this.rects = drawMenuList(ctx, items, this.sel, 200, 116, 42, { size: 21, hitW: 340 });
     const st = STAGES[this.sel];
     ctx.textAlign = 'center';
+    // 下の家並みと重なるので、暗い縁取りを付ける
     ctx.font = `italic 600 16px ${FONT_EN}`;
-    ctx.fillStyle = '#d8c89a';
-    ctx.fillText(st ? st.nameEn : 'Coming soon', SCREEN_W / 2, 384);
+    strokeText(ctx, st ? st.nameEn : 'Coming soon', SCREEN_W / 2, 384, '#d8c89a', 'rgba(18,10,44,0.9)', 3);
     ctx.font = `12px ${FONT_JP}`;
-    ctx.fillStyle = '#c8c0e8';
-    ctx.fillText(st ? `開始時の霊力：${(PRACTICE_POWER[this.sel] / 100).toFixed(2)}` : 'この面はまだ遊べません', SCREEN_W / 2, 410);
+    strokeText(ctx, st ? `開始時の霊力：${(PRACTICE_POWER[this.sel] / 100).toFixed(2)}` : 'この面はまだ遊べません', SCREEN_W / 2, 410, '#c8c0e8', 'rgba(18,10,44,0.9)', 3);
     drawBackButton(ctx);
   }
 }
@@ -13218,7 +13680,7 @@ class OptionScene {
     if (tap >= 0) {
       const t = Input.taps[0];
       this.sel = tap;
-      if (tap < 4) delta = t.x > 400 ? 1 : -1;
+      if (tap < 4) delta = t.x > 460 ? 1 : -1; // 値（中心 x=460）の左の ◀ で減らし、右の ▶ で増やす
     }
     if (this.sel === 3 && Input.pressed('shot')) delta = 1; // 弾の見た目は Z でも切りかえられる
     if (delta && this.sel < 4) {
@@ -13245,12 +13707,12 @@ class OptionScene {
     ctx.textAlign = 'center';
     vals.forEach((v, i) => {
       const on = i === this.sel;
-      ctx.font = i === 3 ? `700 17px ${FONT_JP}` : `700 20px ${FONT_EN}`;
-      strokeText(ctx, `◀  ${v}  ▶`, 460, 140 + i * 54, on ? '#fff3c8' : '#a8a0cc', 'rgba(0,0,0,0.8)', 3);
+      ctx.font = `700 17px ${FONT_NUM}`;
+      strokeText(ctx, `◀  ${v}  ▶`, 460, 140 + i * 54, on ? '#fff3c8' : '#d6cef4', 'rgba(0,0,0,0.8)', 3);
     });
     ctx.font = `12px ${FONT_JP}`;
     ctx.fillStyle = 'rgba(220,210,255,0.8)';
-    ctx.fillText('←→：変更　X：戻る', SCREEN_W / 2, 462);
+    ctx.fillText(Input.isTouch ? '◀ ▶ をタップで変更' : '←→：変更　X：戻る', SCREEN_W / 2, 462);
     drawBackButton(ctx);
   }
 }
@@ -13291,15 +13753,29 @@ class EndingScene {
       // 右側に出るほかのキャラクター（ENDINGS の guest）
       const guest = this.data.guest;
       if (guest && this.page >= guest.from) drawPortrait(ctx, guest.id, 510, 380, 2.6, this.page >= guest.happyFrom ? 'happy' : 'normal', this.frame, true);
+      // 1行が長いときは折り返して、左右の端から離す。後ろに、左右がとける帯を敷く
       ctx.font = `16px ${FONT_JP}`;
-      const lines = this.data.pages[this.page].split('\n');
-      lines.forEach((ln, i) => strokeText(ctx, ln, SCREEN_W / 2, 150 + (i - (lines.length - 1) / 2) * 32, '#f4f0ff', 'rgba(10,0,30,0.9)', 4));
+      const lines = wrapSentence(ctx, this.data.pages[this.page], 460);
+      const h = lines.length * 30 + 40;
+      const band = ctx.createLinearGradient(0, 0, SCREEN_W, 0);
+      band.addColorStop(0, 'rgba(8,4,24,0)');
+      band.addColorStop(90 / SCREEN_W, 'rgba(8,4,24,0.6)');
+      band.addColorStop(1 - 90 / SCREEN_W, 'rgba(8,4,24,0.6)');
+      band.addColorStop(1, 'rgba(8,4,24,0)');
+      ctx.fillStyle = band;
+      ctx.fillRect(0, 150 - h / 2, SCREEN_W, h);
+      lines.forEach((ln, i) => strokeText(ctx, ln, SCREEN_W / 2, 150 + (i - (lines.length - 1) / 2) * 30, '#f4f0ff', 'rgba(10,0,30,0.9)', 4));
     } else {
       ctx.font = `italic 700 20px ${FONT_EN}`;
       strokeText(ctx, `Ending No.${PLAYER_IDS.indexOf(this.g.charId) + 1}`, SCREEN_W / 2, 150, '#e8d8a8', 'rgba(0,0,0,0.8)', 3);
       ctx.font = `800 30px ${FONT_JP}`;
       strokeText(ctx, `「${this.data.title}」`, SCREEN_W / 2, 196, '#ffffff', 'rgba(60,20,120,0.9)', 4);
       // 「遊んでくれてありがとう」と原作の名前は、このあとのエンドロールに出す（2.16.0）
+    }
+    if (this.pageFrame > 30) { // 次へ進めるようになったら知らせる
+      ctx.font = `12px ${FONT_JP}`;
+      strokeText(ctx, Input.isTouch ? 'タップでつづける' : 'Z でつづける', SCREEN_W / 2, 460, 'rgba(230,220,255,0.9)', 'rgba(10,0,30,0.9)', 3);
+      if (Math.floor(this.frame / 30) % 2 === 0) strokeText(ctx, '▼', 600, 456, '#ffe8a0', 'rgba(10,0,30,0.9)', 3);
     }
     ctx.globalAlpha = 1;
   }
@@ -13382,7 +13858,7 @@ class StaffRollScene {
     ctx.fillStyle = 'rgba(220,210,255,0.7)';
     if (this.done) {
       if (this.stopped > 60 && Math.floor(this.frame / 30) % 2 === 0) ctx.fillText(Input.isTouch ? 'タップでつづける' : 'Z でつづける', SCREEN_W / 2, 446);
-    } else if (!Input.isTouch) ctx.fillText('Z：早送り　X：とばす', SCREEN_W / 2, 466);
+    } else ctx.fillText(Input.isTouch ? '押しているあいだ早送り' : 'Z：早送り　X：とばす', SCREEN_W / 2, 466);
   }
 }
 
@@ -13395,14 +13871,27 @@ class ResultScene {
     this.kind = kind;
     this.frame = 0;
     this.newRecord = g.saveHiScore();
+    // 下に出す項目（2.24.0）。プラクティス（本編の面）は面の選びなおしもできる。エキストラをクリアしたときは「タイトルへ」を選んでおく
+    const retry = { id: 'retry', label: 'もう一度' }, stage = { id: 'stage', label: '面を選びなおす' }, title = { id: 'title', label: 'タイトルへ' };
+    this.items = kind === 'clear' ? [title] : g.practice && !g.extra ? [retry, stage, title] : [retry, title];
+    this.sel = kind === 'extra' ? this.items.length - 1 : 0;
+    this.rects = [];
   }
   enter() { if (this.kind !== 'clear') Sound.playBgm('title'); }
   update() {
     this.frame++;
     menuBG().update();
-    if ((Input.pressed('shot') || Input.anyTap()) && this.frame > 40) {
-      Sound.se('ok');
-      Game.setScene(new TitleScene());
+    if (this.frame <= 40) return; // 表を見る前の連打で始まらないように
+    if (this.items.length > 1) this.sel = menuMove(this.sel, this.items.length);
+    const tap = menuTapIndex(this.rects);
+    if (tap >= 0) this.sel = tap;
+    if (!Input.pressed('shot') && tap < 0) return;
+    Sound.se('ok');
+    const g = this.g;
+    switch (this.items[this.sel].id) {
+      case 'retry': Game.setScene(new GameScene({ ...g.opts, seed: undefined })); break; // 同じ条件で最初から（一時停止の「最初からやり直す」と同じ）
+      case 'stage': Game.setScene(new StageSelectScene(g.opts.difficulty, g.charId)); break;
+      default: Game.setScene(new TitleScene(g.titleItem));
     }
   }
   draw(ctx) {
@@ -13427,7 +13916,7 @@ class ResultScene {
       ['コンティニュー', String(g.continues)],
     ];
     rows.forEach(([k, v], i) => {
-      const y = 120 + i * 30;
+      const y = 120 + i * 28;
       ctx.textAlign = 'left';
       ctx.font = `14px ${FONT_JP}`;
       ctx.fillStyle = '#d8d0ff';
@@ -13437,19 +13926,22 @@ class ResultScene {
       ctx.fillStyle = '#ffffff';
       ctx.fillText(v, 470, y);
     });
-    const notes = [];
-    if (this.newRecord) notes.push(['★ ハイスコア更新！ ★', '#ffe070']);
-    // エキストラの面がまだないときは、解放したことだけを知らせる
-    if (g.extraUnlockedNow) notes.push([EXTRA_STAGES.length ? 'エキストラステージが遊べるようになりました！' : 'エキストラステージ解放！（準備中）', '#d8b8ff']);
-    notes.forEach(([text, color], i) => {
+    ctx.textAlign = 'center';
+    if (this.newRecord) { // 題と表のあいだ
+      ctx.font = `800 16px ${FONT_JP}`;
+      strokeText(ctx, '★ ハイスコア更新！ ★', SCREEN_W / 2, 94, '#ffe070', 'rgba(0,0,0,0.8)', 3);
+    }
+    this.rects = drawMenuList(ctx, this.items, this.sel, SCREEN_W / 2, 384, 30, { size: 18, align: 'center', shift: 0, hitH: 30 });
+    // エキストラの解放（本編をクリアしたときだけなので、項目は「タイトルへ」1つ）。エキストラの面がまだないときは、解放したことだけを知らせる
+    if (g.extraUnlockedNow) {
       ctx.textAlign = 'center';
       ctx.font = `800 18px ${FONT_JP}`;
-      strokeText(ctx, text, SCREEN_W / 2, 410 + (i - (notes.length - 1) / 2) * 28, color, 'rgba(0,0,0,0.8)', 3);
-    });
+      strokeText(ctx, EXTRA_STAGES.length ? 'エキストラステージが遊べるようになりました！' : 'エキストラステージ解放！（準備中）', SCREEN_W / 2, 384 + this.items.length * 30 + 8, '#d8b8ff', 'rgba(0,0,0,0.8)', 3);
+    }
     ctx.textAlign = 'center';
     ctx.font = `12px ${FONT_JP}`;
     ctx.fillStyle = 'rgba(220,210,255,0.8)';
-    ctx.fillText(Input.isTouch ? 'タップでタイトルへ' : 'Z でタイトルへ', SCREEN_W / 2, 456);
+    ctx.fillText(Input.isTouch ? 'タップで選択' : '↑↓：選択　Z：決定', SCREEN_W / 2, 470);
   }
 }
 
@@ -13651,7 +14143,7 @@ const Party = {
   draw(ctx) {
     if (!this.active) return;
     ctx.save();
-    ctx.setTransform(Game.scale, 0, 0, Game.scale, 0, 0);
+    Game.applyView(ctx);
     // スポットライト
     ctx.globalCompositeOperation = 'lighter';
     for (let i = 0; i < 4; i++) {
@@ -13686,10 +14178,11 @@ const Party = {
     // 虹色の枠
     ctx.lineWidth = 3 + 4 * this.pulse;
     ctx.strokeStyle = `hsl(${(this.t * 6) % 360},100%,60%)`;
-    ctx.strokeRect(2, 2, SCREEN_W - 4, SCREEN_H - 4);
+    const v = Game.view, tall = v === VIEW_TALL;
+    ctx.strokeRect(v.x + 2, v.y + 2, v.w - 4, v.h - 4);
     // 文字（ゲーム中は右のパネルのロゴの代わりに出す）
     const inGame = Game.scene instanceof GameScene;
-    const [cx, cy, size] = inGame ? [528, Input.isTouch ? 330 : 400, 24] : [SCREEN_W - 92, 24, 18];
+    const [cx, cy, size] = tall ? [122, 575, 18] : inGame ? [528, Input.isTouch ? 330 : 400, 24] : [SCREEN_W - 92, 24, 18];
     const text = 'PARTY TIME!!';
     ctx.font = `italic 700 ${size}px ${FONT_EN}`;
     ctx.textBaseline = 'middle';
@@ -13711,6 +14204,13 @@ const Party = {
 //  起動・メインループ
 // ============================================================
 
+// 画面に映す範囲（論理座標）。ふだんは 640×480 の全体。
+// 縦に持ったスマホで遊んでいるあいだだけ、フィールドと、その下に回した情報欄・ボタンを映す（2.24.0。ユーザーが例外として許可）。
+// フィールドの位置（FIELD_X・FIELD_Y）はどちらも同じなので、弾幕・当たり判定・フィールドの中のタップは変わらない
+const VIEW_WIDE = { x: 0, y: 0, w: SCREEN_W, h: SCREEN_H };
+const VIEW_TALL = { x: 24, y: 8, w: 400, h: 632 };
+const TALL_PHONE = typeof matchMedia === 'function' ? matchMedia('(pointer: coarse) and (orientation: portrait) and (max-width: 720px)') : { matches: false };
+
 const Game = {
   canvas: null,
   ctx: null,
@@ -13719,11 +14219,23 @@ const Game = {
   fps: 60,
   fade: 0,
   scale: 1,
+  view: VIEW_WIDE,
+  needDraw: true, // 画面の大きさや場面が変わった（進めていない回でも描く）
+
+  // 画面が揺れているあいだは、描くたびに位置が変わる
+  get shaking() {
+    const s = this.scene;
+    return s instanceof GameScene && (s.shake > 0 || !!(s.bg && s.bg.rumble > 0));
+  },
 
   setScene(s) {
     if (this.scene && this.scene.exit) this.scene.exit();
     this.scene = s;
+    if (this.pickView() !== this.view) this.resize();
+    // 一時停止で小さくした BGM は、画面が変わったら戻す
+    if (Sound.duck !== 1) { Sound.duck = 1; Sound.applyVolume(); }
     this.fade = 1;
+    this.needDraw = true;
     if (s.enter) s.enter();
   },
 
@@ -13743,32 +14255,57 @@ const Game = {
 
   draw() {
     const ctx = this.ctx;
-    ctx.setTransform(this.scale, 0, 0, this.scale, 0, 0);
+    this.applyView(ctx);
     ctx.globalAlpha = 1;
     ctx.globalCompositeOperation = 'source-over';
     this.scene.draw(ctx);
     Party.draw(ctx);
     if (this.fade > 0) {
-      ctx.setTransform(this.scale, 0, 0, this.scale, 0, 0);
+      this.applyView(ctx);
       ctx.fillStyle = `rgba(0,0,0,${this.fade})`;
-      ctx.fillRect(0, 0, SCREEN_W, SCREEN_H);
+      ctx.fillRect(this.view.x, this.view.y, this.view.w, this.view.h);
     }
+    this.needDraw = false;
   },
 
+  // 論理座標で描けるようにする（映す範囲の左上がキャンバスの左上に来る）
+  applyView(ctx) {
+    const s = this.scale, v = this.view;
+    ctx.setTransform(s, 0, 0, s, -v.x * s, -v.y * s);
+  },
+  pickView() { return this.scene instanceof GameScene && TALL_PHONE.matches ? VIEW_TALL : VIEW_WIDE; },
+
   resize() {
+    const v = this.pickView(), tall = v === VIEW_TALL;
+    document.body.classList.toggle('tall-play', tall);
+    if (v !== this.view) {
+      this.view = v;
+      if (this.scene instanceof GameScene) Input.setTouchButtons(touchButtons());
+    }
     const wrap = this.canvas.parentElement;
     const availW = wrap.clientWidth, availH = wrap.clientHeight;
-    const s = Math.min(availW / SCREEN_W, availH / SCREEN_H);
-    const cssW = Math.floor(SCREEN_W * s), cssH = Math.floor(SCREEN_H * s);
+    const s = Math.min(availW / v.w, availH / v.h);
+    const cssW = Math.floor(v.w * s), cssH = Math.floor(v.h * s);
     this.canvas.style.width = cssW + 'px';
     this.canvas.style.height = cssH + 'px';
+    // 縦持ち：上に寄せて、余りは下に（指でなぞる場所）。左上の隠しボタン（高さ32px）には、余りがあればかからないように下げる
+    this.canvas.style.marginTop = tall ? `${clamp(availH - cssH, 0, 32)}px` : '';
     const dpr = Math.min(window.devicePixelRatio || 1, 2);
     const k = Math.min(s * dpr, 2.5);
-    this.canvas.width = Math.round(SCREEN_W * k);
-    this.canvas.height = Math.round(SCREEN_H * k);
-    this.scale = this.canvas.width / SCREEN_W;
+    this.canvas.width = Math.round(v.w * k);
+    this.canvas.height = Math.round(v.h * k);
+    this.scale = this.canvas.width / v.w;
+    this.needDraw = true; // キャンバスの大きさを変えると中身が消える
   },
 };
+
+// 全画面にして、できたら向きを固定する（縦に持っていれば縦、そうでなければ横。使えない端末では、そのまま始める）
+function goFullscreen() {
+  const dir = TALL_PHONE.matches ? 'portrait' : 'landscape'; // 全画面にする前の持ち方を見る
+  new Promise(ok => ok(document.documentElement.requestFullscreen({ navigationUI: 'hide' })))
+    .then(() => screen.orientation.lock(dir))
+    .catch(() => { /* 何もしない */ });
+}
 
 function bootGame() {
   document.title = GAME_INFO.title;
@@ -13779,6 +14316,8 @@ function bootGame() {
   Game.resize();
   window.addEventListener('resize', () => Game.resize());
   Input.init(canvas);
+  // ウェブフォントが届く前に描いた絵（アイテムの「P」「点」、干支の弾など）は代わりの字形のままなので、届いたら作り直す
+  if (document.fonts && document.fonts.addEventListener) document.fonts.addEventListener('loadingdone', () => { spriteCache.clear(); panelCache.key = ''; });
   document.addEventListener('visibilitychange', () => {
     if (document.hidden && Game.scene instanceof GameScene && !Game.scene.paused && !Game.scene.continueMenu) Game.scene.openPause();
   });
@@ -13790,6 +14329,16 @@ function bootGame() {
     canvas.focus();
   };
   if (start) {
+    // 指が主の端末では「タップ」の言葉にして、全画面が使えれば全画面ではじめるボタンも出す
+    if (Input.coarse) {
+      start.querySelector('.ja').textContent = 'タップしてはじめる';
+      start.querySelector('.en').textContent = 'Tap to start (sound on)';
+      const full = document.getElementById('startFull');
+      if (full && document.fullscreenEnabled) {
+        full.hidden = false;
+        full.addEventListener('click', () => { goFullscreen(); begin(); });
+      }
+    }
     start.addEventListener('click', begin);
     Input.onFirstInput = begin;
   }
@@ -13820,7 +14369,8 @@ function bootGame() {
         n++;
       }
       if (acc < -STEP) acc = 0;
-      Game.draw();
+      // 60Hz より速い画面では、進めていない回は描き直さない（同じ絵になるため）。大きさや場面が変わった直後と、揺れているあいだは描く
+      if (n > 0 || Game.needDraw || Game.shaking) Game.draw();
       Sound.schedule();
     } catch (e) {
       // 1回の例外でループ全体が止まらないようにする
