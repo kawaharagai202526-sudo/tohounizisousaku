@@ -14,13 +14,15 @@
 //  面ごとに、背景の明るさの平均が 0.13 くらい・明るいところ（上から5%）が 0.25 くらい・色の濃さが 0.3 より下になるように決めた（測った）
 // ------------------------------------------------------------
 const BG_VEIL = {
-  VillageRoofBG: { desat: 0.45, dark: 0.3 },   // 1面
-  BugHouseBG: { desat: 0.5, dark: 0.5 },       // 2面
-  BackstreetBG: { desat: 0.45, dark: 0.42 },   // 3面
+  // tint（2.26.0）：1・2・3・5面は色をうすくすると、どれも同じ灰色に見えていたので、面ごとの色みを暗いまま少しだけ足す
+  // （明るさは変えない重ね方。色の濃さは、テストの上限 0.34 の手前の 0.31 に合わせてある。弾の色より、ずっとうすい）
+  VillageRoofBG: { desat: 0.45, dark: 0.3, tint: '92,99,114', tintA: 0.7 },    // 1面：夜明け前の青
+  BugHouseBG: { desat: 0.5, dark: 0.5, tint: '88,113,86', tintA: 0.7 },        // 2面：苔むした緑
+  BackstreetBG: { desat: 0.45, dark: 0.42, tint: '134,114,103', tintA: 0.7 },    // 3面：夕暮れの茜
   // 4面・6面・エキストラは、2.22.0 でユーザーの指定「４，６，EXの背景に色彩を加えるか、前回のものにする」で、色をうすくするのをやめて
   // もとの色に戻し（暗くするのは残す）、暗さも少し弱めた（2.21.0 は 4面 0.5/0.6・6面 0.6/0.3・エキストラ 0.62/0.32・方位盤 0.55/0.12）
   RoomsBG: { desat: 0, dark: 0.5 },            // 4面
-  CollapseBG: { desat: 0.45, dark: 0.4 },      // 5面
+  CollapseBG: { desat: 0.45, dark: 0.4, tint: '119,93,104', tintA: 0.7 },       // 5面：家鳴の赤紫
   RubbleSkyBG: { desat: 0, dark: 0.24 },       // 6面
   DuskRubbleBG: { desat: 0, dark: 0.3 },       // エキストラ（西日の人里と瓦礫）
   CompassRealm: { desat: 0, dark: 0.1 },       // エキストラ（方位盤の異界）
@@ -47,7 +49,7 @@ function drawBgVeil(ctx, bg, spellKind = null, spellAlpha = 0) {
   let v = bgVeilOf(bg);
   if (spellKind && spellAlpha > 0) {
     const s = SPELL_BG_VEIL[spellKind] || BG_VEIL_DEFAULT, k = Math.min(1, spellAlpha);
-    v = { desat: v.desat + (s.desat - v.desat) * k, dark: v.dark + (s.dark - v.dark) * k };
+    v = { desat: v.desat + (s.desat - v.desat) * k, dark: v.dark + (s.dark - v.dark) * k, tint: v.tint, tintA: (v.tintA || 0) * (1 - k) };
   }
   ctx.save();
   if (v.desat > 0) {
@@ -55,6 +57,13 @@ function drawBgVeil(ctx, bg, spellKind = null, spellAlpha = 0) {
     ctx.globalCompositeOperation = 'saturation';
     ctx.globalAlpha = v.desat;
     ctx.fillStyle = '#808080';
+    ctx.fillRect(-16, -16, FIELD_W + 32, FIELD_H + 32);
+  }
+  if (v.tintA > 0) {
+    // 面の色みを「カラー」の重ね方で足すと、明るさはそのままで色だけが寄る
+    ctx.globalCompositeOperation = 'color';
+    ctx.globalAlpha = v.tintA;
+    ctx.fillStyle = `rgb(${v.tint})`;
     ctx.fillRect(-16, -16, FIELD_W + 32, FIELD_H + 32);
   }
   ctx.globalCompositeOperation = 'source-over';

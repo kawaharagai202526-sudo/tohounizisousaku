@@ -897,21 +897,24 @@ class EndingScene {
     this.frame = 0;
     this.pageFrame = 0;
   }
-  enter() { Sound.playBgm('title'); }
+  enter() { Sound.playBgm('title'); this.showScene(true); }
+  // ページに合う景色（js/endingbg.js の ENDING_SCENES）
+  showScene(now) { const s = ENDING_SCENES[this.g.charId]; endingBG().show(s[Math.min(this.page, s.length - 1)], now); }
   update() {
     this.frame++;
     this.pageFrame++;
-    menuBG().update();
+    endingBG().update();
     const total = this.data.pages.length + 1;
     if ((Input.pressed('shot') || Input.anyTap()) && this.pageFrame > 30) {
       this.page++;
       this.pageFrame = 0;
       if (this.page >= total) Game.setScene(new StaffRollScene(this.g)); // エンドロールのあとにリザルト（2.16.0）
+      else this.showScene(false);
     }
   }
   draw(ctx) {
-    menuBG().draw(ctx);
-    ctx.fillStyle = 'rgba(0,0,10,0.45)';
+    endingBG().draw(ctx);
+    ctx.fillStyle = 'rgba(0,0,10,0.16)'; // 文の後ろには帯があるので、景色はうすく暗くするだけ
     ctx.fillRect(0, 0, SCREEN_W, SCREEN_H);
     const a = Math.min(1, this.pageFrame / 30);
     ctx.globalAlpha = a;
@@ -979,7 +982,7 @@ class StaffRollScene {
   get done() { return this.scroll >= this.end; }
   update() {
     this.frame++;
-    menuBG().update();
+    endingBG().update();
     if (!this.done) {
       const fast = Input.down('shot') || Input.dragging;
       this.scroll = Math.min(this.end, this.scroll + STAFF_ROLL_SPEED * (fast ? 5 : 1));
@@ -993,8 +996,10 @@ class StaffRollScene {
     }
   }
   draw(ctx) {
-    menuBG().draw(ctx);
-    ctx.fillStyle = 'rgba(4,2,16,0.72)';
+    // 流れるあいだに、人里の夜が明けていく
+    const k = Math.max(0, Math.min(1, (this.scroll / this.end - 0.25) / 0.7));
+    endingBG().drawBetween(ctx, 'village:night', 'village:dawn', k);
+    ctx.fillStyle = `rgba(4,2,16,${0.42 + 0.06 * k})`;
     ctx.fillRect(0, 0, SCREEN_W, SCREEN_H);
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
@@ -1046,11 +1051,14 @@ class ResultScene {
     this.items = kind === 'clear' ? [title] : g.practice && !g.extra ? [retry, stage, title] : [retry, title];
     this.sel = kind === 'extra' ? this.items.length - 1 : 0;
     this.rects = [];
+    // クリアしたあとは、屋敷のない景色（本編は朝、エキストラは夕暮れの人里）。それ以外はメニューと同じ背景
+    this.after = kind === 'clear' ? 'village:dawn' : kind === 'extra' ? 'village:dusk' : null;
+    if (this.after) endingBG().show(this.after, true);
   }
   enter() { if (this.kind !== 'clear') Sound.playBgm('title'); }
   update() {
     this.frame++;
-    menuBG().update();
+    (this.after ? endingBG() : menuBG()).update();
     if (this.frame <= 40) return; // 表を見る前の連打で始まらないように
     if (this.items.length > 1) this.sel = menuMove(this.sel, this.items.length);
     const tap = menuTapIndex(this.rects);
@@ -1065,8 +1073,8 @@ class ResultScene {
     }
   }
   draw(ctx) {
-    menuBG().draw(ctx);
-    ctx.fillStyle = 'rgba(0,0,10,0.6)';
+    (this.after ? endingBG() : menuBG()).draw(ctx);
+    ctx.fillStyle = this.after ? 'rgba(0,0,10,0.42)' : 'rgba(0,0,10,0.6)';
     ctx.fillRect(0, 0, SCREEN_W, SCREEN_H);
     const g = this.g;
     const title = { clear: 'All Clear!', extra: 'Extra Clear!', practice: 'Practice Result', gameover: 'Game Over' }[this.kind];

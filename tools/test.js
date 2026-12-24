@@ -2532,6 +2532,45 @@ test('2.26.0：会話の折り返しは言葉の切れ目（どの台詞も3行�
   assert(!r.one.some(l => /^(る|つかって|するなんて)/.test(l)), `語の途中で切れている: ${r.one.join(' / ')}`);
 });
 
+test('2.26.0：エンディング・エンドロール・クリアのリザルトは、屋敷のない景色（メニューの背景を使わない）', async ({ page }) => {
+  const r = await page.evaluate(() => {
+    const out = { ch: {}, menu: 0 };
+    const f = MenuBG.prototype.draw; MenuBG.prototype.draw = function (c) { out.menu++; return f.call(this, c); };
+    for (const ch of PLAYER_IDS) {
+      const pages = ENDINGS[ch].pages.length, seen = [];
+      Game.setScene(new GameScene({ difficulty: 1, character: ch, stage: 5, seed: 1 })); T.step(2); const g = G;
+      out.menu = 0;
+      Game.setScene(new EndingScene(g));
+      for (let i = 0; i <= pages; i++) { T.step(70, 10); seen.push(endingBG().now); if (i < pages) { Input.just.shot = true; T.step(1); } }
+      Input.just.shot = true; T.step(1); T.step(1); const roll = Game.scene.constructor.name;
+      T.step(300, 60); Input.just.bomb = true; T.step(1); T.step(100, 20);
+      Input.just.shot = true; T.step(1); T.step(80, 20);
+      out.ch[ch] = [ENDING_SCENES[ch].length === pages + 1, seen.join() === ENDING_SCENES[ch].join(), roll, Game.scene.kind, Game.scene.after, out.menu].join();
+    }
+    Game.setScene(new ResultScene(G, 'extra')); T.step(5); out.extra = Game.scene.after;
+    out.menu = 0; Game.setScene(new ResultScene(G, 'gameover')); T.step(5); out.over = out.menu > 0;
+    MenuBG.prototype.draw = f;
+    return out;
+  });
+  assert(Object.values(r.ch).every(v => v === 'true,true,StaffRollScene,clear,village:dawn,0') && r.extra === 'village:dusk' && r.over, JSON.stringify(r));
+});
+
+test('2.26.0：1・2・3・5面の背景は、面ごとに色みがちがう（暗さと色の濃さの上限は 2.21.0 のテストのまま）', async ({ page }) => {
+  const r = await page.evaluate(() => {
+    const cv = makeCanvas(FIELD_W, FIELD_H), c = cv.getContext('2d'), hue = [];
+    for (const i of [0, 1, 2, 4]) {
+      Game.setScene(new GameScene({ difficulty: 1, character: 'reimu', stage: i, practice: true, seed: 3 })); for (let k = 0; k < 400; k++) G.bg.update();
+      c.setTransform(1, 0, 0, 1, 0, 0); G.bg.draw(c); drawBgVeil(c, G.bg);
+      const d = c.getImageData(0, 0, FIELD_W, FIELD_H).data; let x = 0, y = 0;
+      for (let q = 0; q < d.length; q += 16) { x += d[q] - (d[q + 1] + d[q + 2]) / 2; y += (d[q + 1] - d[q + 2]) * 0.866; }
+      hue.push(Math.round((Math.atan2(y, x) * 180 / Math.PI + 360) % 360));
+    }
+    return hue;
+  });
+  const far = (a, b) => { const d = Math.abs(a - b) % 360; return Math.min(d, 360 - d); };
+  assert(r.every((h, i) => r.every((k, j) => i === j || far(h, k) >= 30)), `背景の色相（1・2・3・5面）: ${r.join('・')}`);
+});
+
 test('1ファイル版が最新', async () => {
   const { build, out } = require('./build-single.js');
   assert(fs.existsSync(out) && fs.readFileSync(out, 'utf8') === build(), 'dist/zashiki.html が古い。node tools/build-single.js を実行してください');
