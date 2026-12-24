@@ -185,6 +185,9 @@ function drawSidePanel(ctx, g) {
 // ------------------------------------------------------------
 //  フィールド内
 // ------------------------------------------------------------
+// 体力ゲージに出す割合（攻撃のはじめは 0 から 30 フレームで満タンまで伸びる）。GameScene.update でも使う
+function bossHpRate(b) { return Math.min(clamp(b.hp / b.maxHp, 0, 1), (b.phaseFrame ?? 99) / 30); }
+
 function drawBossHud(ctx, g) {
   const b = g.boss;
   if (!b || !b.alive || !g.bossPhases) return;
@@ -207,28 +210,31 @@ function drawBossHud(ctx, g) {
     const w = FIELD_W - 60;
     ctx.fillStyle = 'rgba(0,0,0,0.5)';
     ctx.fillRect(6, 20, w, 4);
-    const k = clamp(b.hp / b.maxHp, 0, 1);
     const grad = ctx.createLinearGradient(6, 0, 6 + w, 0);
     grad.addColorStop(0, '#ff8a8a');
     grad.addColorStop(1, '#ffffff');
-    // 減ったぶんは、赤く残ってから追いつく。攻撃のはじめは 0 から満タンまで伸びる
-    const kk = Math.min(k, (b.phaseFrame ?? 99) / 30);
-    if (b.hpShow === undefined || b.hpShow < kk) b.hpShow = kk;
-    else b.hpShow += (kk - b.hpShow) * 0.05;
+    // 減ったぶんは、赤く残ってから追いつく（hpShow は GameScene.update で進める）
+    const kk = bossHpRate(b);
     ctx.fillStyle = 'rgba(255,60,70,0.75)';
-    ctx.fillRect(6, 20, w * b.hpShow, 4);
+    ctx.fillRect(6, 20, w * (b.hpShow ?? kk), 4);
     ctx.fillStyle = grad;
     ctx.fillRect(6, 20, w * kk, 4);
     ctx.strokeStyle = 'rgba(255,255,255,0.35)';
     ctx.lineWidth = 1;
     ctx.strokeRect(5.5, 19.5, w + 1, 5);
   }
-  // 残り時間
+  // 残り時間（10秒からは、秒が変わるたびに少し大きくなって戻る）
   if (ph) {
     const sec = Math.max(0, Math.ceil(b.timer / 60));
+    const since = sec * 60 - b.timer; // その秒になってからのフレーム数
+    const s = !b.phaseOver && sec > 0 && sec <= 10 && since < 12 ? lerp(1.3, 1, since / 12) : 1;
+    ctx.save();
+    ctx.translate(FIELD_W - 6, 16);
+    ctx.scale(s, s);
     ctx.font = `700 20px ${FONT_NUM}`;
     ctx.textAlign = 'right';
-    strokeText(ctx, String(sec).padStart(2, '0'), FIELD_W - 6, 16, sec <= 5 ? '#ff7070' : sec <= 10 ? '#ffd0a0' : '#ffffff', 'rgba(0,0,0,0.9)', 3);
+    strokeText(ctx, String(sec).padStart(2, '0'), 0, 0, sec <= 5 ? '#ff7070' : sec <= 10 ? '#ffd0a0' : '#ffffff', 'rgba(0,0,0,0.9)', 3);
+    ctx.restore();
   }
   // 敵の位置（隠れ鬼で隠れているあいだは出さない）
   if (b.disguise) return;
@@ -250,10 +256,9 @@ function drawSpellName(ctx, g) {
   ctx.font = `bold 14px ${FONT_JP}`;
   const w = ctx.measureText(sp.name).width;
   const x = FIELD_W - 8;
-  // ボスや自機が重なっている時は薄くする
+  // ボスや自機が重なっている時は薄くする（濃さ sp.cover は GameScene.update で進める）
   const b = g.boss, p = g.player;
-  const covered = t >= 1 && ((b && b.y < 96 && b.x > x - w - 40) || (p.y < 90 && p.x > x - w - 50));
-  sp.cover = (sp.cover || 0) + ((covered ? 1 : 0) - (sp.cover || 0)) * 0.12;
+  sp.covered = t >= 1 && !!((b && b.y < 96 && b.x > x - w - 40) || (p.y < 90 && p.x > x - w - 50));
   const fade = Math.min(1, f / 15), ta = fade * (1 - 0.45 * sp.cover);
   ctx.globalAlpha = fade * (1 - 0.75 * sp.cover);
   const grad = ctx.createLinearGradient(x - w - 40, 0, x, 0);
@@ -377,12 +382,20 @@ function drawMessages(ctx, g) {
     const a = m.frame < 10 ? m.frame / 10 : m.frame > m.life - 20 ? (m.life - m.frame) / 20 : 1;
     ctx.globalAlpha = Math.max(0, a);
     const y = 162 + i * 46;
+    ctx.save();
+    if (m.pop && m.frame < 12) { // スペルカードを取ったとき：1.35倍で出て、12フレームで縮んで止まる
+      const s = lerp(1.35, 1, m.frame / 12);
+      ctx.translate(FIELD_W / 2, y);
+      ctx.scale(s, s);
+      ctx.translate(-FIELD_W / 2, -y);
+    }
     ctx.font = `italic 700 24px ${FONT_EN}`;
     strokeText(ctx, m.text, FIELD_W / 2, y, m.color, 'rgba(0,0,0,0.85)', 4);
     if (m.sub) {
       ctx.font = `700 15px ${FONT_NUM}`;
       strokeText(ctx, m.sub, FIELD_W / 2, y + 22, '#ffffff', 'rgba(0,0,0,0.85)', 3);
     }
+    ctx.restore();
   });
   ctx.globalAlpha = 1;
 

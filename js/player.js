@@ -109,6 +109,7 @@ const OPT_LAYOUT = {
 // ------------------------------------------------------------
 // 自機の弾の太さの倍率（見た目と当たり判定。2.14.0 でユーザーの指定「弾を1.3倍太くする」。魔理沙の低速のレーザーも）
 const PSHOT_THICK = 1.3;
+const PSHOT_ALPHA = 0.8; // 自機の弾の濃さ（敵の弾のじゃまにならないように、少し透かす）
 
 class PShot {
   constructor(kind, x, y, vx, vy, dmg) {
@@ -149,47 +150,13 @@ class PShot {
     if (this.y < -24 || this.y > FIELD_H + 24 || this.x < -24 || this.x > FIELD_W + 24) this.alive = false;
   }
   draw(ctx) {
+    const d = PSHOT_ART[this.kind], spr = getPShotSprite(this.kind);
     ctx.save();
     ctx.translate(this.x, this.y);
-    ctx.rotate(Math.atan2(this.vy, this.vx) + Math.PI / 2);
-    // 太くする（進む向きに対して横はば。星はまるい形なので、全体を大きくする）
-    if (this.kind === 'star') ctx.scale(PSHOT_THICK, PSHOT_THICK); else ctx.scale(PSHOT_THICK, 1);
-    switch (this.kind) {
-      case 'amulet':
-        ctx.globalAlpha = 0.6;
-        ctx.fillStyle = '#fff';
-        ctx.fillRect(-3.5, -7, 7, 14);
-        ctx.fillStyle = '#e03040';
-        ctx.fillRect(-2, -4, 4, 8);
-        break;
-      case 'homing':
-        ctx.globalAlpha = 0.65;
-        ctx.fillStyle = '#f4e8ff';
-        ctx.fillRect(-3, -5, 6, 10);
-        ctx.fillStyle = '#a050ff';
-        ctx.fillRect(-1.5, -3, 3, 6);
-        break;
-      case 'needle':
-        ctx.globalAlpha = 0.7;
-        ctx.fillStyle = '#ffd0e0';
-        ctx.fillRect(-1.5, -12, 3, 24);
-        ctx.fillStyle = '#ff4060';
-        ctx.fillRect(-0.7, -12, 1.4, 24);
-        break;
-      case 'star':
-        ctx.globalAlpha = 0.7;
-        ctx.fillStyle = '#fff0a0';
-        starPath(ctx, 6, 2.6);
-        ctx.fill();
-        break;
-      case 'missile':
-        ctx.globalAlpha = 0.75;
-        ctx.fillStyle = '#80ff90';
-        ctx.beginPath(); ctx.moveTo(0, -8); ctx.lineTo(3, 2); ctx.lineTo(-3, 2); ctx.closePath(); ctx.fill();
-        ctx.fillStyle = 'rgba(160,255,200,0.4)';
-        ctx.fillRect(-2, 2, 4, 8);
-        break;
-    }
+    // 星は回りながら、ほかは進む向きを向いて飛ぶ
+    ctx.rotate(this.kind === 'star' ? this.frame * 0.25 : Math.atan2(this.vy, this.vx) + Math.PI / 2);
+    ctx.globalAlpha = PSHOT_ALPHA;
+    ctx.drawImage(spr, -d.w / 2, -d.h / 2, d.w, d.h);
     ctx.restore();
   }
 }
@@ -338,6 +305,25 @@ class MasterSpark {
     }
     ctx.globalCompositeOperation = 'source-over';
   }
+}
+
+// 魔理沙の低速のレーザーの断面（横に伸ばして使う）。外側の広い淡い緑・まん中の光・内側の白い芯を1枚にまとめておき、毎回グラデーションを作らない
+let beamStrip = null;
+function getBeamStrip() {
+  if (beamStrip) return beamStrip;
+  beamStrip = makeCanvas(128, 4); // 横 128 が、まん中の光の幅の2倍（外側の緑の幅）
+  const x = beamStrip.getContext('2d');
+  const band = (half, stops) => {
+    const g = x.createLinearGradient(64 - half, 0, 64 + half, 0);
+    for (const [t, c] of stops) g.addColorStop(t, c);
+    x.fillStyle = g;
+    x.fillRect(64 - half, 0, half * 2, 4);
+  };
+  band(64, [[0, 'rgba(80,255,120,0)'], [0.5, 'rgba(90,255,130,0.25)'], [1, 'rgba(80,255,120,0)']]);
+  x.globalCompositeOperation = 'lighter'; // 光を足して重ねる（画面に重ねるときと同じ）
+  band(32, [[0, 'rgba(80,255,120,0)'], [0.5, 'rgba(230,255,200,0.75)'], [1, 'rgba(80,255,120,0)']]);
+  band(32 * 0.35, [[0, 'rgba(255,255,255,0)'], [0.3, 'rgba(255,255,255,0.9)'], [0.7, 'rgba(255,255,255,0.9)'], [1, 'rgba(255,255,255,0)']]);
+  return beamStrip;
 }
 
 // ------------------------------------------------------------
@@ -492,9 +478,9 @@ class Player {
       const endY = best ? best.y + 4 : -20;
       if (best) {
         g.damageEnemy(best, 0.42 * (this.type.shotPower || 1), false);
-        if (this.frame % 3 === 0) Fx.hit(o.x, best.y + 6);
+        if (this.frame % 3 === 0) Fx.hit(o.x, best.y + 6, '190,255,200');
       }
-      this.lasers.push({ x: o.x, y0: o.y - 6, y1: endY });
+      this.lasers.push({ x: o.x, y0: o.y - 6, y1: endY, hit: !!best });
     }
   }
 
@@ -547,18 +533,17 @@ class Player {
     const blink = this.invuln > 0 && (this.frame % 6 < 3);
     // オプション
     this.opts.forEach((o, i) => this.type.drawOption(ctx, o, i, this.frame));
-    // 低速時のレーザー
+    // 低速時のレーザー：外側に広い淡い緑・まん中の光・内側の白い芯を重ね、根元と当たっているところは小さく光る
     if (this.lasers.length) {
       ctx.globalCompositeOperation = 'lighter';
-      for (const l of this.lasers) {
-        const w = (5 + Math.sin(this.frame * 0.9) * 1) * PSHOT_THICK;
-        const g = ctx.createLinearGradient(l.x - w, 0, l.x + w, 0);
-        g.addColorStop(0, 'rgba(80,255,120,0)');
-        g.addColorStop(0.5, 'rgba(230,255,200,0.75)');
-        g.addColorStop(1, 'rgba(80,255,120,0)');
-        ctx.fillStyle = g;
-        ctx.fillRect(l.x - w, l.y1, w * 2, l.y0 - l.y1);
-      }
+      const w = (5 + Math.sin(this.frame * 0.9) * 1) * PSHOT_THICK;
+      const strip = getBeamStrip(), glow = getFlashSprite('rgba(110,255,140,0.75)');
+      const spot = (x, y, r) => ctx.drawImage(glow, x - r, y - r, r * 2, r * 2);
+      this.lasers.forEach((l, i) => {
+        ctx.drawImage(strip, l.x - w * 2, l.y1, w * 4, l.y0 - l.y1);
+        spot(l.x, l.y0, 10 + Math.sin(this.frame * 0.7 + i * 2));
+        if (l.hit) spot(l.x, l.y1, 10.5 + 1.5 * Math.sin(this.frame * 1.3 + i * 2));
+      });
       ctx.globalCompositeOperation = 'source-over';
     }
     if (blink) ctx.globalAlpha = 0.35;

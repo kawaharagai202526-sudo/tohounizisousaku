@@ -28,17 +28,27 @@ function hexA(hex, a) {
   return `rgba(${(n >> 16) & 255},${(n >> 8) & 255},${n & 255},${a})`;
 }
 
-function radialOrb(ctx, r, col, coreStop = 0.35) {
-  const g = ctx.createRadialGradient(0, 0, 0, 0, 0, r);
-  g.addColorStop(0, col.core);
-  g.addColorStop(coreStop, col.core);
-  g.addColorStop(coreStop + 0.2, col.rim);
-  g.addColorStop(0.82, hexA(col.rim, 0.55));
+function radialOrb(ctx, r, col, coreStop = 0.35, soft = false) {
+  if (soft) { // 大きな光の玉（large）は、いままでどおりふちをぼかす
+    const g = ctx.createRadialGradient(0, 0, 0, 0, 0, r);
+    g.addColorStop(0, col.core); g.addColorStop(coreStop, col.core); g.addColorStop(coreStop + 0.2, col.rim); g.addColorStop(0.82, hexA(col.rim, 0.55)); g.addColorStop(1, hexA(col.rim, 0));
+    ctx.fillStyle = g; ctx.beginPath(); ctx.arc(0, 0, r, 0, TAU); ctx.fill();
+    return;
+  }
+  // 光のにじみ → 色の玉（ふちをくっきり）→ 白い芯 の順に重ねる
+  const g = ctx.createRadialGradient(0, 0, r * 0.7, 0, 0, r);
+  g.addColorStop(0, hexA(col.rim, 0.6));
   g.addColorStop(1, hexA(col.rim, 0));
   ctx.fillStyle = g;
-  ctx.beginPath();
-  ctx.arc(0, 0, r, 0, TAU);
-  ctx.fill();
+  ctx.beginPath(); ctx.arc(0, 0, r, 0, TAU); ctx.fill();
+  const rb = r * 0.86;
+  const b = ctx.createRadialGradient(0, 0, 0, 0, 0, rb);
+  b.addColorStop(0, col.core);
+  b.addColorStop((coreStop + 0.06) / 0.86, col.core);
+  b.addColorStop(Math.min(0.92, (coreStop + 0.3) / 0.86), col.rim);
+  b.addColorStop(1, col.rim);
+  ctx.fillStyle = b;
+  ctx.beginPath(); ctx.arc(0, 0, rb, 0, TAU); ctx.fill();
 }
 
 function starPath(ctx, outer, inner, points = 5, rot = -Math.PI / 2) {
@@ -56,7 +66,7 @@ function starPath(ctx, outer, inner, points = 5, rot = -Math.PI / 2) {
 const BTYPES = {
   small: { size: 14, hitR: 2.6, draw: (c, col) => radialOrb(c, 6.5, col, 0.36) },
   ball: { size: 22, hitR: 4.4, draw: (c, col) => radialOrb(c, 10, col, 0.42) },
-  large: { size: 46, hitR: 10, additive: true, draw: (c, col) => radialOrb(c, 22, col, 0.34) },
+  large: { size: 46, hitR: 10, additive: true, draw: (c, col) => radialOrb(c, 22, col, 0.34, true) },
   dot: { size: 10, hitR: 2.0, draw: (c, col) => radialOrb(c, 4.5, col, 0.3) },
   rice: {
     size: 18, hitR: 2.4, rotate: true,
@@ -370,6 +380,26 @@ function bulletSheetRect(type, color) {
   return { x: ci * s, y, s };
 }
 
+// 弾の絵のまわりに、暗いふちを付ける（明るい背景や弾どうしの重なりでも、1つずつ見分けられるように）。
+// 絵の形（透けかた）を暗い色で塗ったものを、8方向に少しずらして絵の下に敷く。大きさと当たり判定は変わらない
+const BULLET_EDGE = { color: 'rgb(10,6,24)', w: 0.9, a: 0.55 };
+function addBulletEdge(c) {
+  const w = c.width, h = c.height;
+  const sil = makeCanvas(w, h), sx = sil.getContext('2d');
+  sx.drawImage(c, 0, 0);
+  sx.globalCompositeOperation = 'source-in';
+  sx.fillStyle = BULLET_EDGE.color;
+  sx.fillRect(0, 0, w, h);
+  const x = c.getContext('2d');
+  x.save();
+  x.setTransform(1, 0, 0, 1, 0, 0);
+  x.globalCompositeOperation = 'destination-over';
+  x.globalAlpha = BULLET_EDGE.a;
+  const d = BULLET_EDGE.w * SPR;
+  for (let i = 0; i < 8; i++) x.drawImage(sil, Math.cos((i / 8) * TAU) * d, Math.sin((i / 8) * TAU) * d);
+  x.restore();
+}
+
 const spriteCache = new Map();
 function getBulletSprite(type, color) {
   const sheet = typeof Settings !== 'undefined' && Settings.bulletSprites ? Images.get('bullets') : null;
@@ -385,6 +415,7 @@ function getBulletSprite(type, color) {
       x.scale(SPR, SPR);
       x.translate(def.size / 2, def.size / 2);
       def.draw(x, BCOL[color] || BCOL.white);
+      if (!def.additive) addBulletEdge(c);
     }
     spriteCache.set(key, c);
   }
@@ -457,6 +488,70 @@ function getItemSprite(type) {
       x.font = `bold ${Math.round(d.size * 0.72)}px ${FONT_JP}`;
       x.fillText(d.label, 0, 0.5);
     }
+    spriteCache.set(key, c);
+  }
+  return c;
+}
+
+// ------------------------------------------------------------
+//  自機の弾の絵（上向き。中心が (0, 0)。1 単位 = 1px。太さの倍率 PSHOT_THICK はここに入っている）
+// ------------------------------------------------------------
+const PSHOT_SPR = 3; // 事前描画の解像度倍率
+const PSHOT_ART = {
+  // 霊夢の札：白い紙・朱の枠・朱の印。後ろに朱の光が尾を引く
+  amulet: { hit: '255,130,140', w: 20, h: 40, draw(c) {
+    pshotTrail(c, 0, 4, 4.4, 15, '255,70,90', 0.5);
+    c.fillStyle = 'rgba(255,90,110,0.35)'; c.fillRect(-5.4, -8.2, 10.8, 16.4);
+    c.fillStyle = '#fffaf2'; c.fillRect(-4.4, -7, 8.8, 14);
+    c.strokeStyle = '#e8364c'; c.lineWidth = 0.9; c.strokeRect(-3.6, -6.2, 7.2, 12.4);
+    c.fillStyle = '#e8364c'; c.fillRect(-0.6, -4.6, 1.2, 9.2); c.fillRect(-2.2, -3.4, 4.4, 1.1); c.fillRect(-1.8, -0.6, 3.6, 1.1); c.fillRect(-2.2, 2.2, 4.4, 1.1);
+  } },
+  // 誘導する札：小さめで紫。尾は長め
+  homing: { hit: '190,130,255', w: 18, h: 36, draw(c) {
+    pshotTrail(c, 0, 3, 3.6, 14, '170,90,255', 0.6);
+    c.fillStyle = 'rgba(190,120,255,0.45)'; c.fillRect(-4.8, -6, 9.6, 12);
+    c.fillStyle = '#f8f0ff'; c.fillRect(-3.9, -5, 7.8, 10);
+    c.strokeStyle = '#9a3cff'; c.lineWidth = 0.9; c.strokeRect(-3.2, -4.3, 6.4, 8.6);
+    c.fillStyle = '#9a3cff'; c.beginPath(); c.arc(0, 0, 1.7, 0, TAU); c.fill();
+  } },
+  // 針：先のとがった銀の針。芯が白く、まわりが赤く光る
+  needle: { hit: '255,150,170', w: 12, h: 34, draw(c) {
+    c.fillStyle = 'rgba(255,60,100,0.28)'; c.beginPath(); c.ellipse(0, 0, 3.6, 15, 0, 0, TAU); c.fill();
+    c.fillStyle = '#ff5c7c'; c.beginPath(); c.moveTo(0, -14); c.lineTo(2, -6); c.lineTo(1.5, 11); c.lineTo(0, 13); c.lineTo(-1.5, 11); c.lineTo(-2, -6); c.closePath(); c.fill();
+    c.fillStyle = '#fff4f6'; c.beginPath(); c.moveTo(0, -12.5); c.lineTo(0.9, -5); c.lineTo(0.7, 9); c.lineTo(-0.7, 9); c.lineTo(-0.9, -5); c.closePath(); c.fill();
+  } },
+  // 魔理沙の星：金の星。まわりに光
+  star: { hit: '255,225,130', w: 26, h: 26, draw(c) {
+    const g = c.createRadialGradient(0, 0, 2, 0, 0, 12); g.addColorStop(0, 'rgba(255,230,120,0.55)'); g.addColorStop(1, 'rgba(255,200,60,0)');
+    c.fillStyle = g; c.beginPath(); c.arc(0, 0, 12, 0, TAU); c.fill();
+    c.fillStyle = '#ffc832'; starPath(c, 8.2, 3.7); c.fill();
+    c.fillStyle = '#fff6c8'; starPath(c, 5.4, 2.4); c.fill();
+  } },
+  // マジックミサイル：緑の光の矢と噴射
+  missile: { hit: '130,255,170', w: 20, h: 40, draw(c) {
+    pshotTrail(c, 0, 4, 3.4, 15, '130,255,170', 0.75);
+    c.fillStyle = 'rgba(90,255,140,0.4)'; c.beginPath(); c.ellipse(0, -1, 5.8, 10, 0, 0, TAU); c.fill();
+    c.fillStyle = '#4ce678'; c.beginPath(); c.moveTo(0, -10); c.quadraticCurveTo(4.2, -4, 3.6, 4); c.lineTo(5.4, 7); c.lineTo(-5.4, 7); c.lineTo(-3.6, 4); c.quadraticCurveTo(-4.2, -4, 0, -10); c.fill();
+    c.fillStyle = '#eafff0'; c.beginPath(); c.ellipse(0, -2, 1.5, 5, 0, 0, TAU); c.fill();
+  } },
+};
+// 弾の後ろに引く光の尾（y から len だけ下へ、先細りでうすくなる）
+function pshotTrail(c, x, y, w, len, rgb, a) {
+  const g = c.createLinearGradient(0, y, 0, y + len);
+  g.addColorStop(0, `rgba(${rgb},${a})`); g.addColorStop(1, `rgba(${rgb},0)`);
+  c.fillStyle = g;
+  c.beginPath(); c.moveTo(x - w, y); c.lineTo(x + w, y); c.lineTo(x + w * 0.35, y + len); c.lineTo(x - w * 0.35, y + len); c.closePath(); c.fill();
+}
+function getPShotSprite(kind) {
+  const key = 'pshot:' + kind;
+  let c = spriteCache.get(key);
+  if (!c) {
+    const d = PSHOT_ART[kind];
+    c = makeCanvas(d.w * PSHOT_SPR, d.h * PSHOT_SPR);
+    const x = c.getContext('2d');
+    x.scale(PSHOT_SPR, PSHOT_SPR);
+    x.translate(d.w / 2, d.h / 2);
+    d.draw(x);
     spriteCache.set(key, c);
   }
   return c;

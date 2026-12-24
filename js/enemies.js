@@ -335,7 +335,7 @@ class Boss {
   draw(ctx) {
     if (!this.alive) return;
     ctx.save();
-    ctx.translate(this.x, this.y);
+    ctx.translate(this.x + (this.quakeX || 0), this.y + (this.quakeY || 0)); // quake：撃破の前ぶれの震え（値は game.js の bossDown で決める）
     ctx.globalAlpha = this.alpha;
     if (this.disguise) {
       // 瓦礫の陰に隠れている（隠れ鬼）。ほかの瓦礫と見分けがつかないように、魔法陣も出さない

@@ -206,6 +206,7 @@ class GameScene {
     this.boss = null;
     this.bossPhases = null;
     this.bossPhaseIdx = 0;
+    this.bossDying = false;                   // 撃破の前ぶれのあいだ（自機は被弾しない）
     this.dialogue = null;
     this.cutin = null;
     this.kyou = null;                         // エキストラの凶方（js/extra.js の setKyou）
@@ -382,7 +383,7 @@ class GameScene {
           this.damageEnemy(e, s.dmg);
           s.alive = false;
           if (s.kind === 'missile') Fx.explosion(s.x, s.y, 'rgba(120,255,150,0.6)', 0.6);
-          else Fx.hit(s.x, s.y);
+          else Fx.hit(s.x, s.y, PSHOT_ART[s.kind].hit);
           break;
         }
       }
@@ -392,7 +393,7 @@ class GameScene {
           this.damageEnemy(boss, s.dmg);
           s.alive = false;
           if (s.kind === 'missile') Fx.explosion(s.x, s.y, 'rgba(120,255,150,0.6)', 0.6);
-          else Fx.hit(s.x, s.y);
+          else Fx.hit(s.x, s.y, PSHOT_ART[s.kind].hit);
         }
       }
     }
@@ -421,7 +422,15 @@ class GameScene {
     if (this.bgmTitle) this.bgmTitle.frame++;
     if (this.bombName) this.bombName.frame++;
     if (this.clearInfo) this.clearInfo.frame++;
-    if (this.spell) this.spell.frame++;
+    if (this.spell) {
+      this.spell.frame++;
+      // ボスや自機と本当に重なるあいだは、スペル名をなめらかに薄くする（重なりは描画で調べて sp.covered に入れる）
+      this.spell.cover += ((this.spell.covered ? 1 : 0) - this.spell.cover) * 0.12;
+    }
+    if (this.boss) { // 体力ゲージ：減ったぶんは赤く残ってから追いつく
+      const b = this.boss, kk = bossHpRate(b);
+      b.hpShow = b.hpShow >= kk ? b.hpShow + (kk - b.hpShow) * 0.05 : kk;
+    }
     if (this.cutin && ++this.cutin.frame > 90) this.cutin = null;
     if (this.shake > 0) this.shake--;
     if (this.flash && (this.flash.a -= 0.03) <= 0) this.flash = null;
@@ -434,7 +443,7 @@ class GameScene {
   checkPlayerCollision() {
     const p = this.player;
     if (p.state !== 'normal') return;
-    const canHit = p.invuln === 0 && !this.cheat && !Cheats.on.invincible; // キー「Y」：無敵（被弾しない）
+    const canHit = p.invuln === 0 && !this.bossDying && !this.cheat && !Cheats.on.invincible; // キー「Y」：無敵（被弾しない）
     const canGraze = p.invuln === 0;
     const hr = p.hitR;
     for (const b of this.bullets.list) {
@@ -563,7 +572,9 @@ class GameScene {
     if (this.power >= 400) { this.score += 5000; return; }
     const before = Math.floor(this.power / 100);
     this.power = Math.min(400, this.power + n);
-    if (Math.floor(this.power / 100) > before) {
+    const after = Math.floor(this.power / 100);
+    if (after > before) {
+      Fx.powerUp(this.player, before, after); // 増えたオプションが分かるように、輪と小さな光を出す
       // 霊力が上がったときの音は鳴らさない（2.20.6 でユーザーの指定「霊力上昇時の効果音はすべて削除」。2.17.0〜2.20.5 は「c」、その前は合成音。Full Power のときも）
       if (this.power >= 400) {
         this.msg('Full Power Mode!!', '#ffd060');
@@ -579,8 +590,10 @@ class GameScene {
   }
 
   msg(text, color = '#ffffff', sub = null, life = 150) {
-    this.messages.push({ text, color, sub, frame: 0, life });
+    const m = { text, color, sub, frame: 0, life };
+    this.messages.push(m);
     if (this.messages.length > 3) this.messages.shift();
+    return m;
   }
   showBgmTitle(id) { if (SONGS[id]) this.bgmTitle = { text: songTitle(id), frame: 0 }; }
   showBombName(text) { this.bombName = { text, frame: 0 }; }
@@ -640,10 +653,12 @@ class GameScene {
     this.pauseSel = 0;
     this.pauseFrame = 0;
     Sound.se('pause');
-    if (Sound.ctx && Sound.bgmBus) Sound.bgmBus.gain.value = Sound.muted ? 0 : Sound.bgmVolume * 0.3;
+    Sound.duck = 0.35; // BGM を小さくする（画面が変わると Game.setScene が戻す）
+    Sound.applyVolume();
   }
   closePause() {
     this.paused = false;
+    Sound.duck = 1;
     Sound.applyVolume();
   }
   updatePause() {
@@ -658,11 +673,9 @@ class GameScene {
       Sound.se('ok');
       if (this.pauseSel === 0) this.closePause();
       else if (this.pauseSel === 1) {
-        Sound.applyVolume();
         Game.setScene(new GameScene({ ...this.opts, seed: undefined }));
       } else {
         this.saveHiScore();
-        Sound.applyVolume();
         Game.setScene(new TitleScene());
       }
     }
@@ -720,22 +733,27 @@ class GameScene {
     if (spell) {
       this.spellsSeen++;
       this.spellBonus = base;
-      this.spell = { name: ph.name, frame: 0, history: SpellHistory.get(ph.name) };
+      this.spell = { name: ph.name, frame: 0, history: SpellHistory.get(ph.name), cover: 0, covered: false };
       SpellHistory.bump(ph.name, 'tried');
       Sound.se('spell');
       this.cutin = { id: boss.id, frame: 0 };
+      Fx.spellStart(boss.x, boss.y, boss.circleColor);
       this.spellBgKind = boss.def.spellBg || null;
     } else {
       this.spell = null;
       this.spellBgKind = null;
     }
     boss.tasks.clear();
+    boss.phaseFrame = 0; // 体力ゲージが伸びる演出（js/hud.js の bossHpRate）
+    boss.hpShow = 0;
+    boss.phaseOver = false;
     this.tilt = 0;
     boss.tasks.add(ph.script(boss, this));
     let result = 'timeout';
     for (;;) {
       yield;
       boss.timer--;
+      boss.phaseFrame++;
       if (spell && !this.spellFailed) {
         this.spellBonus = Math.floor((base * (0.5 + 0.5 * boss.timer / totalTime)) / 10) * 10;
       }
@@ -743,6 +761,7 @@ class GameScene {
       if (!ph.survival && boss.hp <= 0) { result = 'defeated'; break; }
       if (boss.timer <= 0) break;
     }
+    boss.phaseOver = true; // 残り時間の数字の伸び縮みを止める
     boss.tasks.clear();
     boss.moveTask = null;
     boss.untouchable = true;
@@ -757,7 +776,8 @@ class GameScene {
     if (result === 'defeated') {
       this.score += 100000;
       Sound.se('kill');
-      Fx.explosion(boss.x, boss.y, 'rgba(255,220,255,0.8)', 2.5);
+      Fx.phaseBreak(boss.x, boss.y, boss.circleColor, spell);
+      if (!last) { this.shake = Math.max(this.shake, spell ? 14 : 8); this.flash = { color: '255,255,255', a: spell ? 0.3 : 0.16 }; }
       if (!last) dropItems(boss.x, boss.y, spell ? { power: 6, point: 8 } : { power: 4, point: 4 });
     } else {
       Sound.se('clear');
@@ -768,7 +788,7 @@ class GameScene {
         this.score += this.spellBonus;
         this.spellsGot++;
         SpellHistory.bump(ph.name, 'got');
-        this.msg('Get Spell Card Bonus!!', '#ffe070', padScore(this.spellBonus, 8));
+        this.msg('Get Spell Card Bonus!!', '#ffe070', padScore(this.spellBonus, 8)).pop = true; // 大きく出て、縮んで止まる
         Sound.se('bonus');
       } else {
         this.msg('Bonus Failed', '#a0a8c0');
@@ -790,8 +810,21 @@ class GameScene {
       this.boss = null;
       return;
     }
+    // 撃破の前ぶれ：大きな爆発の前に、ボスが震えて小さな爆発が続く（中ボスには出さない）。
+    // 弾とレーザーは消えているが、子分があとから撃つことがあるので、このあいだ自機は被弾しないようにする
+    if (!boss.mid) {
+      this.bossDying = true;
+      for (let f = 0; f < 36; f++) {
+        if (f % 6 === 0) Fx.explosion(boss.x + frand(-26, 26), boss.y + frand(-30, 30), `rgba(${boss.circleColor},0.8)`, 1.1);
+        boss.quakeX = frand(-2, 2); // 震えは描く位置だけ（boss.x は動かさない）
+        boss.quakeY = frand(-2, 2);
+        this.shake = Math.max(this.shake, 4);
+        yield;
+      }
+      this.bossDying = false;
+    }
     Sound.se('bossdie');
-    Fx.bossExplosion(boss.x, boss.y);
+    Fx.bossExplosion(boss.x, boss.y, boss.circleColor);
     this.shake = 40;
     this.flash = { color: '255,255,255', a: 0.9 };
     dropItems(boss.x, boss.y, boss.def.finalDrops || { power: 10, point: 14, bigpower: 1 });
@@ -813,6 +846,9 @@ class GameScene {
     ctx.clip();
     const sh = this.shake > 0 ? Math.min(this.shake, 8) * 0.5 : 0;
     ctx.translate(FIELD_X + (sh ? frand(-sh, sh) : 0), FIELD_Y + (sh ? frand(-sh, sh) : 0));
+    // 画面が揺れているあいだは、背景をほんの少し大きく描いて、端に黒いすき間を出さない
+    ctx.save();
+    if (sh && !this.tilt) { ctx.translate(FIELD_W / 2, FIELD_H / 2); ctx.scale(1.025, 1.025); ctx.translate(-FIELD_W / 2, -FIELD_H / 2); }
     // 床が傾くスペル（G.tilt）では、背景を傾けて見せる
     if (this.tilt) {
       ctx.save();
@@ -828,6 +864,7 @@ class GameScene {
       drawSpellBG(ctx, this.lastSpellBg, this.frame);
       ctx.globalAlpha = 1;
     }
+    ctx.restore();
     // 背景を暗く・色をうすくして、弾と見分けやすくする（2.21.0。js/backgrounds.js の drawBgVeil）
     drawBgVeil(ctx, this.bg, this.lastSpellBg, this.spellBgAlpha);
     if (this.kyou) drawKyouEdge(ctx, this);
@@ -839,10 +876,11 @@ class GameScene {
     if (this.player.bomb) this.player.bomb.draw(ctx);
     for (const b of this.player.extraBombs) b.draw(ctx);
     this.player.draw(ctx);
+    Fx.draw(ctx, 1); // 撃破・命中の光は、敵の弾より下に描く
     for (const l of this.lasers) l.draw(ctx);
     this.bullets.draw(ctx);
     this.player.drawHitbox(ctx);
-    Fx.draw(ctx);
+    Fx.draw(ctx, 0);
     if (this.kyou) drawKyouDial(ctx, this);
     drawCutin(ctx, this);
     drawBossHud(ctx, this);
@@ -853,7 +891,7 @@ class GameScene {
     drawMessages(ctx, this);
     if (this.flash) {
       ctx.fillStyle = `rgba(${this.flash.color},${Math.max(0, this.flash.a)})`;
-      ctx.fillRect(0, 0, FIELD_W, FIELD_H);
+      ctx.fillRect(-8, -8, FIELD_W + 16, FIELD_H + 16); // 画面が揺れているときも、端に黒いすき間を出さない
     }
     if (this.paused) drawFieldMenu(ctx, '一時停止', ['ゲームを再開', '最初からやり直す', 'タイトルに戻る'], this.pauseSel, 'Esc / X で再開');
     if (this.continueMenu) drawFieldMenu(ctx, '満身創痍', ['コンティニューする', 'あきらめる'], this.continueMenu.sel, `コンティニューはあと ${MAX_CONTINUES - this.continues} 回`);

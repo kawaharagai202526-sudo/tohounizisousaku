@@ -16,6 +16,7 @@ const Sound = {
   bgmVolume: Store.get('bgmVol', 0.7),
   seVolume: Store.get('seVol', 0.7),
   muted: Store.get('muted', false),
+  duck: 1, // 一時停止中は BGM を小さくする倍率（音量の設定やミュートを変えても保つ）
   pending: new Map(), // このフレームに鳴らす効果音（名前 → オプション）
   song: null,
   songId: null,
@@ -77,7 +78,7 @@ const Sound = {
 
   applyVolume() {
     if (!this.ctx) return;
-    this.bgmBus.gain.value = this.muted ? 0 : this.bgmVolume * BGM_BUS_LEVEL;
+    this.bgmBus.gain.value = this.muted ? 0 : this.bgmVolume * BGM_BUS_LEVEL * this.duck;
     this.seBus.gain.value = this.muted ? 0 : this.seVolume * SE_BUS_LEVEL;
   },
   setVolumes(bgm, se) {
