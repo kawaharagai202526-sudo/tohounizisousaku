@@ -1792,6 +1792,313 @@ test('マウスはキー「M」のときだけ自機を動かせる', async ({ p
   await page.evaluate(() => Cheats.toggle('M'));
 });
 
+// ------------------------------------------------------------
+//  2.24.0：手応えと見やすさ・続けて遊びやすく・スマホ
+// ------------------------------------------------------------
+const PHONE_WIDE = { viewport: { width: 844, height: 390 }, hasTouch: true, isMobile: true };
+const PHONE_TALL = { viewport: { width: 390, height: 664 }, hasTouch: true, isMobile: true };
+
+// 別の端末の設定でゲームを開いて調べる（終わったら閉じる。ページのエラーも失敗にする）
+async function withGame(browser, options, fn) {
+  const game = await openGame(browser, options);
+  try {
+    await game.page.evaluate(() => { document.getElementById('start').hidden = true; });
+    await fn(game);
+    assert(!game.errors.length, `エラーが出た:\n    ${game.errors.join('\n    ')}`);
+  } finally {
+    await game.context.close();
+  }
+}
+
+test('2.24.0：一時停止中は BGM が小さくなり、M を2回押しても小さいまま・再開や画面の移動で戻る', async ({ page }) => {
+  const r = await page.evaluate(() => {
+    Sound.unlock();
+    Game.setScene(new GameScene({ difficulty: 1, character: PLAYER_IDS[0], stage: 0, seed: 1 }));
+    T.step(30);
+    const v = () => Sound.bgmBus.gain.value, o = { before: v() };
+    G.openPause(); o.paused = v();
+    Sound.toggleMute(); o.muted = v(); Sound.toggleMute(); o.unmuted = v();
+    G.closePause(); o.resumed = v();
+    G.openPause(); Game.setScene(new TitleScene()); o.title = v();
+    return o;
+  });
+  const same = (a, b) => Math.abs(a - b) < 1e-6;
+  assert(r.paused > 0 && r.paused < r.before * 0.5, `一時停止で小さくならない: ${JSON.stringify(r)}`);
+  assert(r.muted === 0 && same(r.unmuted, r.paused), `M を2回押すと元の大きさに戻る: ${JSON.stringify(r)}`);
+  assert(same(r.resumed, r.before) && same(r.title, r.before), `再開・タイトルで元に戻らない: ${JSON.stringify(r)}`);
+});
+
+test('2.24.0：リザルトから「もう一度」「面を選びなおす」「タイトルへ」・タイトルには遊んだ種類の項目を選んで戻る', async ({ page }) => {
+  const r = await page.evaluate(() => {
+    const press = a => { Input.just[a] = true; Game.update(); };
+    const wait = n => { for (let i = 0; i < n; i++) Game.update(); };
+    const open = (opts, kind) => {
+      Game.setScene(new GameScene({ difficulty: 1, character: PLAYER_IDS[0], stage: 0, ...opts }));
+      Game.setScene(new ResultScene(G, kind));
+    };
+    const where = () => {
+      const s = Game.scene;
+      if (s instanceof GameScene) return `game:${[s.practice && 'p', s.chokotto && 'c', s.extra && 'x'].filter(Boolean).join('')}`;
+      if (s instanceof TitleScene) return `title:${TITLE_ITEMS[s.sel].id}`;
+      return s.constructor.name;
+    };
+    const ex = { extra: true, difficulty: EXTRA_DIFF };
+    const cases = {
+      practice: [{ practice: true }, 'practice'], practiceOver: [{ practice: true }, 'gameover'],
+      main: [{}, 'gameover'], chokotto: [{ chokotto: true }, 'gameover'],
+      extraOver: [ex, 'gameover'], extraTest: [{ ...ex, practice: true }, 'practice'], extraTestOver: [{ ...ex, practice: true }, 'gameover'],
+      extra: [ex, 'extra'], clear: [{}, 'clear'],
+    };
+    const out = {};
+    for (const [name, [opts, kind]] of Object.entries(cases)) {
+      open(opts, kind);
+      const s = Game.scene, ids = s.items.map(i => i.id).join(), first = s.items[s.sel].id;
+      wait(39); press('shot');
+      const early = Game.scene !== s; // 40 フレームより前は受けつけない
+      const to = [];
+      for (let n = 0; n < s.items.length; n++) {
+        open(opts, kind); wait(41);
+        const moves = (n - Game.scene.sel + Game.scene.items.length) % Game.scene.items.length;
+        for (let k = 0; k < moves; k++) { press('down'); wait(1); }
+        press('shot');
+        to.push(where());
+      }
+      // 一時停止の「タイトルに戻る」も同じ項目を選ぶ
+      Game.setScene(new GameScene({ difficulty: 1, character: PLAYER_IDS[0], stage: 0, ...opts }));
+      wait(30); G.openPause(); wait(10); G.pauseSel = 2; press('shot');
+      out[name] = { ids, first, early, to, pause: where() };
+    }
+    // 「もう一度」と「面を選びなおす」は、同じ条件
+    open({ practice: true, stage: 2, character: PLAYER_IDS[1], difficulty: 2 }, 'practice'); wait(41); press('shot');
+    out.again = [G.stageIndex, G.charId, DIFF];
+    Game.setScene(new ResultScene(G, 'practice')); wait(41); press('down'); wait(1); press('shot');
+    out.select = [Game.scene.constructor.name, Game.scene.charId, Game.scene.diff];
+    return out;
+  });
+  const want = {
+    practice: ['retry,stage,title', 'retry', ['game:p', 'StageSelectScene', 'title:practice'], 'title:practice'],
+    practiceOver: ['retry,stage,title', 'retry', ['game:p', 'StageSelectScene', 'title:practice'], 'title:practice'],
+    main: ['retry,title', 'retry', ['game:', 'title:start'], 'title:start'],
+    chokotto: ['retry,title', 'retry', ['game:c', 'title:chokotto'], 'title:chokotto'],
+    extraOver: ['retry,title', 'retry', ['game:x', 'title:extra'], 'title:extra'],
+    extraTest: ['retry,title', 'retry', ['game:px', 'title:extra'], 'title:extra'],
+    extraTestOver: ['retry,title', 'retry', ['game:px', 'title:extra'], 'title:extra'],
+    extra: ['retry,title', 'title', ['game:x', 'title:extra'], 'title:extra'],
+    clear: ['title', 'title', ['title:start'], 'title:start'],
+  };
+  for (const [k, [ids, first, to, pause]] of Object.entries(want)) {
+    const g = r[k];
+    assert(g.ids === ids && g.first === first && !g.early && g.to.join() === to.join() && g.pause === pause, `${k}: ${JSON.stringify(g)}`);
+  }
+  assert(r.again.join() === '2,marisa,2', `「もう一度」の条件: ${r.again}`);
+  assert(r.select.join() === 'StageSelectScene,marisa,2', `「面を選びなおす」の条件: ${r.select}`);
+});
+
+test('2.24.0：ステージ選択は前に選んだ面から始まる（記録がおかしくても壊れない）', async ({ page }) => {
+  const r = await page.evaluate(() => {
+    const open = () => { Game.setScene(new StageSelectScene(1, PLAYER_IDS[0])); return Game.scene.sel; };
+    const first = open();
+    T.step(10); Game.scene.sel = 3; Input.just.shot = true; T.step(1);
+    const picked = [G.stageIndex, open()];
+    const bad = [99, -1, 1.5, 'x', null, {}].map(v => { Store.set('lastStage', v); return open(); });
+    return { first, picked, bad };
+  });
+  assert(r.first === 0 && r.picked.join() === '3,3' && r.bad.every(v => v === 0), `ステージ選択: ${JSON.stringify(r)}`);
+});
+
+test('2.24.0：描くだけでは体力の赤い残りやスペル名の幕が進まない（進むのは update だけ）', async ({ page }) => {
+  const r = await page.evaluate(() => {
+    startBossTest({ boss: 'nokiba', phase: 2, diff: 1 });
+    G.cheat = true;
+    let i = 0;
+    while (!G.spell && i++ < 3000) { if (G.dialogue) Input.just.shot = true; Game.update(); }
+    for (let k = 0; k < 100; k++) Game.update(); // 体力ゲージが満ちて、スペル名が右上に着くまで
+    G.player.x = 340; G.player.y = 30;          // スペル名に重なる場所（薄くする幕が進む）
+    G.boss.hp *= 0.5;
+    Game.draw();
+    Game.update();
+    const before = [G.boss.hpShow, G.spell.cover];
+    for (let k = 0; k < 20; k++) Game.draw();
+    const drawn = [G.boss.hpShow, G.spell.cover];
+    Game.update();
+    return { before, drawn, updated: [G.boss.hpShow, G.spell.cover] };
+  });
+  assert(r.drawn.join() === r.before.join(), `描くだけで値が進んだ: ${JSON.stringify(r)}`);
+  assert(r.updated[0] < r.before[0] && r.updated[1] > r.before[1], `update で進まない: ${JSON.stringify(r)}`);
+});
+
+test('2.24.0：演出は敵の弾の下と上に分けて、1回ずつ描く', async ({ page }) => {
+  const r = await page.evaluate(() => {
+    Game.setScene(new GameScene({ difficulty: 1, character: PLAYER_IDS[0], stage: 0, seed: 1 }));
+    T.step(60);
+    const log = [], fx = Fx.draw.bind(Fx), bullets = G.bullets.draw.bind(G.bullets);
+    Fx.draw = (ctx, layer) => { log.push(`fx${layer}`); fx(ctx, layer); };
+    G.bullets.draw = ctx => { log.push('弾'); bullets(ctx); };
+    Game.draw();
+    return log.join(' ');
+  });
+  assert(r === 'fx1 弾 fx0', `演出と弾の描く順: ${r}`);
+});
+
+test('2.24.0：情報欄の数字は明朝の等幅の字（英字の書体で描かない）', async ({ page }) => {
+  const r = await page.evaluate(() => {
+    const fonts = new Set(), panel = window.drawSidePanel, fill = CanvasRenderingContext2D.prototype.fillText;
+    let inside = false;
+    window.drawSidePanel = (ctx, g) => { inside = true; panel(ctx, g); inside = false; };
+    CanvasRenderingContext2D.prototype.fillText = function (t, ...a) { if (inside && /^[0-9./]+$/.test(t)) fonts.add(this.font); return fill.call(this, t, ...a); };
+    Game.setScene(new GameScene({ difficulty: 1, character: PLAYER_IDS[0], stage: 0, seed: 1 }));
+    G.power = 234; G.graze = 56; G.score = 1234567;
+    T.step(20);
+    window.drawSidePanel = panel; CanvasRenderingContext2D.prototype.fillText = fill;
+    return [...fonts];
+  });
+  assert(r.length && r.every(f => !f.includes('Cormorant')), `数字の書体: ${JSON.stringify(r)}`);
+});
+
+test('2.24.0：エンディングの文は左右の端から離して、文の切れ目で折り返す（文は変えない）', async ({ page }) => {
+  const r = await page.evaluate(async () => {
+    await document.fonts.load(`16px ${FONT_JP}`, 'あ漢「」、。').catch(() => 0);
+    const out = [];
+    for (const id of PLAYER_IDS) {
+      Game.setScene(new GameScene({ difficulty: 1, character: id, stage: 0 }));
+      Game.setScene(new EndingScene(G));
+      ENDINGS[id].pages.forEach((page, i) => {
+        const drawn = [], fill = CanvasRenderingContext2D.prototype.fillText;
+        CanvasRenderingContext2D.prototype.fillText = function (t, x, ...a) { if (this === Game.ctx && this.font.includes('16px')) drawn.push([t, this.measureText(t).width]); return fill.call(this, t, x, ...a); };
+        Game.scene.page = i; Game.scene.pageFrame = 61;
+        Game.draw();
+        CanvasRenderingContext2D.prototype.fillText = fill;
+        out.push({ id, i, lines: drawn.map(d => d[0]), max: Math.max(...drawn.map(d => d[1])), same: drawn.map(d => d[0]).join('') === page.replace(/\n/g, '') });
+      });
+    }
+    return out;
+  });
+  const bad = r.filter(p => !p.same || p.max > 480 || p.lines.some(l => l.length <= 3));
+  assert(r.length >= 10 && !bad.length, `エンディングの折り返し: ${JSON.stringify(bad)}`);
+});
+
+test('2.24.0：喰らいボムの猶予は霊夢 15・魔理沙 12 フレーム（合図を足しても同じ）', async ({ page }) => {
+  const r = await page.evaluate(() => ['reimu', 'marisa'].map(id => {
+    Game.setScene(new GameScene({ difficulty: 1, character: id, stage: 0, seed: 1 }));
+    T.step(80);
+    G.player.invuln = 0; G.player.hit(G);
+    let n = 0;
+    while (G.player.state === 'hit' && n < 100) { T.step(1); n++; }
+    return n;
+  }));
+  assert(r.join() === '15,12', `猶予のフレーム数: ${r}`);
+});
+
+test('2.24.0：オプションは値の左の ◀ で減り、右の ▶ で増える（指で押したとき）', async ({ page }) => {
+  const r = await page.evaluate(() => {
+    Game.setScene(new OptionScene());
+    T.step(10);
+    const tap = x => { Input.tapQueue.push({ x, y: 140 }); T.step(1); return Sound.bgmVolume; };
+    return [Sound.bgmVolume, tap(420), tap(500)];
+  });
+  assert(r[1] < r[0] && r[2] > r[1], `BGM の音量: ${r}`);
+});
+
+test('2.24.0：指で遊ぶ端末は、さわる前からタッチの表示（管理者のキーを切ったあとも）。パソコンは今までどおり', async ({ browser }) => {
+  for (const [options, want] of [[PHONE_WIDE, true], [{}, false]]) {
+    await withGame(browser, options, async ({ page }) => {
+      const r = await page.evaluate(() => {
+        const before = Input.isTouch;
+        Input.endMouseControl();
+        return { before, after: Input.isTouch, full: !document.getElementById('startFull').hidden, label: document.querySelector('#start .ja').textContent };
+      });
+      assert(r.before === want && r.after === want && r.full === want && r.label.startsWith(want ? 'タップ' : 'クリック'), `指で遊ぶ端末の表示: ${JSON.stringify(r)}`);
+    });
+  }
+}, { noPage: true });
+
+test('2.24.0：画面の外の余白をなぞると自機が動く（タップにはならない・一時停止中は動かない・マウスでは動かない）', async ({ browser }) => {
+  await withGame(browser, PHONE_WIDE, async ({ page, context }) => {
+    const cdp = await context.newCDPSession(page);
+    const touch = (type, touchPoints) => cdp.send('Input.dispatchTouchEvent', { type, touchPoints });
+    await page.evaluate(() => {
+      Game.setScene(new GameScene({ difficulty: 1, character: PLAYER_IDS[0], stage: 0, seed: 1 })); G.cheat = true; T.step(60);
+      window.__taps = 0;
+      const update = Input.update.bind(Input);
+      Input.update = () => { __taps += Input.tapQueue.length; update(); };
+    });
+    const st = () => page.evaluate(() => { T.step(1); return { x: G.player.x, y: G.player.y, taps: __taps }; });
+    const left = await page.evaluate(() => Game.canvas.getBoundingClientRect().left);
+    assert(left > 60, `左の余白がない: ${left}`);
+    const a = await st();
+    await touch('touchStart', [{ x: 30, y: 250 }]);
+    await touch('touchMove', [{ x: 70, y: 190 }]);
+    const b = await st();
+    await touch('touchEnd', []);
+    assert(b.x > a.x + 20 && b.y < a.y - 30 && b.taps === 0, `余白のドラッグ: ${JSON.stringify([a, b])}`);
+    await page.evaluate(() => { G.openPause(); T.step(10); });
+    const c = await st();
+    await touch('touchStart', [{ x: 30, y: 250 }]);
+    await touch('touchMove', [{ x: 70, y: 190 }]);
+    await page.evaluate(() => { G.closePause(); });
+    const d = await st();
+    await touch('touchEnd', []);
+    assert(d.x === c.x && d.y === c.y, `一時停止中に置いた指で動いた: ${JSON.stringify([c, d])}`);
+  });
+  await withGame(browser, {}, async ({ page }) => {
+    await page.evaluate(() => { Game.setScene(new GameScene({ difficulty: 1, character: PLAYER_IDS[0], stage: 0, seed: 1 })); G.cheat = true; T.step(60); });
+    const a = await page.evaluate(() => [G.player.x, G.player.y]);
+    await page.mouse.move(20, 500);
+    await page.mouse.down();
+    await page.mouse.move(80, 400, { steps: 5 });
+    await page.evaluate(() => T.step(2));
+    await page.mouse.up();
+    const b = await page.evaluate(() => [G.player.x, G.player.y]);
+    assert(a.join() === b.join(), `マウスの余白のドラッグで動いた: ${a} → ${b}`);
+  });
+}, { noPage: true });
+
+test('2.24.0：縦持ちのスマホで遊んでいるあいだは、情報欄とボタンが弾幕の下（指で押せて、なぞって動かせる）。ほかは前のまま', async ({ browser }) => {
+  await withGame(browser, PHONE_TALL, async ({ page, context }) => {
+    const cdp = await context.newCDPSession(page);
+    const touch = (type, touchPoints) => cdp.send('Input.dispatchTouchEvent', { type, touchPoints });
+    // 論理座標 → 画面の位置
+    const at = (x, y) => page.evaluate(([x, y]) => { const r = Game.canvas.getBoundingClientRect(), v = Game.view; return { x: r.left + (x - v.x) * r.width / v.w, y: r.top + (y - v.y) * r.height / v.h }; }, [x, y]);
+    const button = id => page.evaluate(id => { const b = Input.touchButtons.find(b => b.id === id); return [b.x + b.w / 2, b.y + b.h / 2]; }, id).then(q => at(...q));
+    const st = () => page.evaluate(() => { T.step(1); return { x: G.player.x, y: G.player.y, focus: !!Input.held.focus, bombs: G.bombs, paused: G.paused }; });
+    const tap = async p => { await touch('touchStart', [p]); await touch('touchEnd', []); };
+    const start = await page.evaluate(() => {
+      Game.setScene(new GameScene({ difficulty: 1, character: PLAYER_IDS[0], stage: 0, seed: 1 })); G.cheat = true; T.step(60);
+      return { tall: Game.view === VIEW_TALL, field: Game.canvas.getBoundingClientRect().width * FIELD_W / Game.view.w };
+    });
+    assert(start.tall && start.field >= 360, `縦持ちの画面: ${JSON.stringify(start)}`);
+    const a = await st(), p = await at(122, 593);
+    await touch('touchStart', [p]);
+    await touch('touchMove', [{ x: p.x + 40, y: p.y - 60 }]);
+    const b = await st();
+    await touch('touchEnd', []);
+    assert(b.x > a.x + 20 && b.y < a.y - 30, `情報欄の上をなぞって動かない: ${JSON.stringify([a, b])}`);
+    await tap(await button('focus'));
+    assert((await st()).focus, '低速のボタンが効かない');
+    await tap(await button('bomb'));
+    assert((await st()).bombs === a.bombs - 1, 'ボムのボタンが効かない');
+    await tap(await button('pause'));
+    assert((await st()).paused, '一時停止のボタンが効かない');
+    await page.evaluate(() => T.step(30));
+    await tap(await page.evaluate(() => [FIELD_X + FIELD_W / 2, FIELD_Y + 226]).then(q => at(...q)));
+    assert(!(await st()).paused, '「ゲームを再開」をタップしても再開しない');
+    // 横に回すと横の画面、縦に戻すと縦の画面。リザルトはいつもの画面
+    const view = () => page.evaluate(() => Game.view === VIEW_TALL ? 'tall' : 'wide');
+    await page.setViewportSize({ width: 844, height: 390 });
+    await page.waitForFunction(() => Game.view === VIEW_WIDE, null, { polling: 50, timeout: 5000 });
+    await page.setViewportSize({ width: 390, height: 664 });
+    await page.waitForFunction(() => Game.view === VIEW_TALL, null, { polling: 50, timeout: 5000 });
+    await page.evaluate(() => { G.finish('gameover'); T.step(5); });
+    assert(await view() === 'wide' && !(await page.evaluate(() => document.body.classList.contains('tall-play'))), 'リザルトがいつもの画面ではない');
+  });
+  for (const options of [{ viewport: { width: 390, height: 844 } }, { viewport: { width: 820, height: 1180 }, hasTouch: true, isMobile: true }, PHONE_WIDE]) {
+    await withGame(browser, options, async ({ page }) => {
+      const r = await page.evaluate(() => { Game.setScene(new GameScene({ difficulty: 1, character: PLAYER_IDS[0], stage: 0, seed: 1 })); T.step(5); return Game.view === VIEW_WIDE; });
+      assert(r, `縦持ちのスマホではないのに縦の画面になった: ${JSON.stringify(options)}`);
+    });
+  }
+}, { noPage: true });
+
 test('1ファイル版が最新', async () => {
   const { build, out } = require('./build-single.js');
   assert(fs.existsSync(out) && fs.readFileSync(out, 'utf8') === build(), 'dist/zashiki.html が古い。node tools/build-single.js を実行してください');
