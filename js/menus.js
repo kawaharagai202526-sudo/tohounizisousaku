@@ -94,18 +94,23 @@ const TITLE_ITEMS = [
 // ちょこっとプレイの説明（難易度選択の画面に出す）
 const CHOKOTTO_DESC = '道中が短く、会話なし。ボスの攻撃も少し省きます（ハイスコアは残りません）';
 
+const TITLE_HOLD = 14;
 class TitleScene {
   // sel は項目の番号か id（'music' など）
   constructor(sel = 0) {
     this.sel = typeof sel === 'string' ? Math.max(0, TITLE_ITEMS.findIndex(it => it.id === sel)) : sel;
     this.frame = 0;
     this.rects = [];
+    this.hold = 0; // 開始の板が消えたすぐあとの、操作を受けつけないフレーム数（開始のために押したキーで始まらないように）
   }
+  // 開始の板（index.html の #start）が出ているあいだは、板に重なる項目を出さず、題だけにする
+  get waiting() { const st = document.getElementById('start'); return !!st && !st.hidden; }
   get items() { return TITLE_ITEMS.map(it => ({ label: it.label, disabled: (it.id === 'extra' && !extraPlayable()) || (it.id === 'feedback' && !Feedback.hasForm) })); }
   enter() { Sound.playBgm('title'); }
   update() {
     this.frame++;
     menuBG().update();
+    if (this.hold > 0) { this.hold--; return; }
     this.sel = menuMove(this.sel, this.items.length);
     const tap = menuTapIndex(this.rects);
     if (tap >= 0) this.sel = tap;
@@ -152,6 +157,17 @@ class TitleScene {
     ctx.font = `italic 600 24px ${FONT_EN}`;
     strokeText(ctx, GAME_INFO.subtitle, 420, 184, '#ecd9a0', 'rgba(30,20,50,0.8)', 4);
     ctx.restore();
+    if (this.waiting) this.rects = [];
+    else this.drawMenu(ctx, a * (1 - this.hold / TITLE_HOLD));
+    ctx.globalAlpha = 1;
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.font = `11px ${FONT_JP}`;
+    ctx.fillStyle = 'rgba(200,190,240,0.7)';
+    ctx.fillText('本作品は上海アリス幻樂団「東方Project」の二次創作です。公式とは関係ありません。', SCREEN_W / 2, 466);
+  }
+  drawMenu(ctx, a) {
+    ctx.globalAlpha = a;
     // 項目の後ろをやわらかく暗くして、屋敷や家並みの上でも読めるようにする
     const mg = ctx.createLinearGradient(400, 0, 640, 0);
     mg.addColorStop(0, 'rgba(14,10,40,0)'); mg.addColorStop(0.25, 'rgba(14,10,40,0.5)'); mg.addColorStop(1, 'rgba(14,10,40,0.62)');
@@ -169,10 +185,6 @@ class TitleScene {
       ctx.fillStyle = 'rgba(255,230,170,0.9)';
       ctx.fillText(extraLockedText(), SCREEN_W - 16, 440);
     }
-    ctx.textAlign = 'center';
-    ctx.font = `11px ${FONT_JP}`;
-    ctx.fillStyle = 'rgba(200,190,240,0.7)';
-    ctx.fillText('本作品は上海アリス幻樂団「東方Project」の二次創作です。公式とは関係ありません。', SCREEN_W / 2, 466);
   }
 }
 
@@ -658,28 +670,64 @@ class FeedbackScene {
 }
 
 // ------------------------------------------------------------
-//  操作説明とお話
+//  操作説明とお話（2.25.0 から3ページ。1：お話と操作　2：アイテムと霊力　3：スマホとエキストラ）
+//  Z・タップで次のページ（最後のページでは戻る）、←→ でめくる、X・「戻る」でタイトルへ
 // ------------------------------------------------------------
+const MANUAL_PAGES = [['操作説明とお話', 'How to Play'], ['アイテムと霊力', 'Items & Power'], ['スマホとエキストラ', 'Touch & Extra']];
 class ManualScene {
-  constructor() { this.frame = 0; }
+  constructor(page = 0) { this.page = page; this.frame = 0; }
   update() {
     this.frame++;
     menuBG().update();
-    if ((Input.pressed('shot') || backPressed() || (Input.anyTap() && !Input.tapIn(10, 10, 70, 30))) && this.frame > 10) {
+    if (this.frame <= 10) return;
+    const tapped = Input.anyTap() && !Input.tapIn(10, 10, 70, 30), tapPrev = tapped && this.page > 0 && Input.tapIn(0, 0, 200, SCREEN_H);
+    const next = Input.pressed('shot') || (tapped && !tapPrev);
+    const last = this.page === MANUAL_PAGES.length - 1;
+    if (backPressed() || (next && last)) {
       Sound.se('cancel');
       Game.setScene(new TitleScene('manual'));
-    }
+    } else if (next || (Input.pressed('right') && !last)) { this.page++; Sound.se('cursor'); }
+    else if (tapPrev || (Input.pressed('left') && this.page > 0)) { this.page--; Sound.se('cursor'); }
+  }
+  // 見出し
+  head(ctx, text, x, y) {
+    ctx.font = `700 15px ${FONT_JP}`;
+    ctx.fillStyle = '#ffe8b0';
+    ctx.fillText(`― ${text} ―`, x, y);
+  }
+  // 1行ずつの説明（[見出しの語, 説明]。語が '' なら前の行の続き）
+  rows(ctx, list, x, y, gap, dx, size = 13) {
+    ctx.font = `${size}px ${FONT_JP}`;
+    list.forEach(([k, v], i) => {
+      ctx.fillStyle = '#b8e0ff';
+      ctx.fillText(k, x, y + i * gap);
+      ctx.fillStyle = '#ece6ff';
+      ctx.fillText(v, x + dx, y + i * gap);
+    });
   }
   draw(ctx) {
     menuBG().draw(ctx);
     ctx.fillStyle = 'rgba(6,4,20,0.72)';
     ctx.fillRect(0, 0, SCREEN_W, SCREEN_H);
-    drawHeading(ctx, '操作説明とお話', 'How to Play');
+    drawHeading(ctx, ...MANUAL_PAGES[this.page]);
     ctx.textAlign = 'left';
     ctx.textBaseline = 'top';
-    ctx.font = `700 15px ${FONT_JP}`;
-    ctx.fillStyle = '#ffe8b0';
-    ctx.fillText('― お話 ―', 40, 96);
+    [this.drawStory, this.drawItems, this.drawTouch][this.page].call(this, ctx);
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    // ページの印と案内
+    MANUAL_PAGES.forEach((_, i) => {
+      ctx.fillStyle = i === this.page ? '#ffe08a' : 'rgba(220,210,255,0.35)';
+      ctx.beginPath(); ctx.arc(SCREEN_W / 2 + (i - 1) * 18, 442, 4, 0, TAU); ctx.fill();
+    });
+    ctx.font = `12px ${FONT_JP}`;
+    ctx.fillStyle = 'rgba(220,210,255,0.8)';
+    const last = this.page === MANUAL_PAGES.length - 1;
+    ctx.fillText(Input.isTouch ? (last ? 'タップで戻る' : 'タップで次のページ') : `←→：ページ　Z：${last ? '戻る' : '次へ'}　X：戻る`, SCREEN_W / 2, 462);
+    drawBackButton(ctx);
+  }
+  drawStory(ctx) {
+    this.head(ctx, 'お話', 40, 96);
     ctx.font = `13px ${FONT_JP}`;
     ctx.fillStyle = '#ece6ff';
     let y = 122;
@@ -687,10 +735,8 @@ class ManualScene {
       for (const ln of wrapText(ctx, para, 250)) { ctx.fillText(ln, 40, y); y += 20; }
       y += 6;
     }
-    ctx.font = `700 15px ${FONT_JP}`;
-    ctx.fillStyle = '#ffe8b0';
-    ctx.fillText('― 操作 ―', 330, 96);
-    const rows = [
+    this.head(ctx, '操作', 330, 96);
+    this.rows(ctx, [
       ['↑↓←→', '移動'],
       ['Z', 'ショット／決定'],
       ['X', 'ボム／戻る'],
@@ -699,31 +745,87 @@ class ManualScene {
       ['Ctrl', '会話スキップ'],
       ['M', '音のオン／オフ'],
       ['タッチ', 'ドラッグで移動・自動ショット'],
-    ];
-    ctx.font = `13px ${FONT_JP}`;
-    rows.forEach(([k, v], i) => {
-      ctx.fillStyle = '#b8e0ff';
-      ctx.fillText(k, 330, 122 + i * 21);
-      ctx.fillStyle = '#ece6ff';
-      ctx.fillText(v, 400, 122 + i * 21);
-    });
-    ctx.font = `700 15px ${FONT_JP}`;
-    ctx.fillStyle = '#ffe8b0';
-    ctx.fillText('― システム ―', 330, 300);
+    ], 330, 122, 21, 70);
+    this.head(ctx, 'システム', 330, 300);
     ctx.font = `12px ${FONT_JP}`;
     ctx.fillStyle = '#ece6ff';
-    const sys = [
+    [
       '当たり判定は自機の中心の小さな点だけ。',
       '弾にかすると「グレイズ」で得点が入ります。',
       '被弾直後にボムを押すと、喰らいボムで助かります。',
       '画面上部に行くとアイテムを自動回収。',
       '「点」アイテムを集めると残機が増えます。',
+    ].forEach((s, i) => ctx.fillText(s, 330, 324 + i * 19));
+  }
+  drawItems(ctx) {
+    this.head(ctx, 'アイテム', 40, 96);
+    const items = [
+      ['power', '霊力が 0.05 上がる'], ['bigpower', '霊力が 1.00 上がる'], ['full', '霊力が最大になる'],
+      ['point', '得点。上のほうで取るほど高い'], ['bomb', 'ボムが 1 つ増える'], ['star', '消えた弾が変わった小さな得点'],
     ];
-    sys.forEach((s, i) => ctx.fillText(s, 330, 324 + i * 19));
-    ctx.textAlign = 'center';
-    ctx.textBaseline = 'middle';
-    ctx.fillStyle = 'rgba(220,210,255,0.8)';
-    ctx.fillText(Input.isTouch ? 'タップで戻る' : 'Z / X で戻る', SCREEN_W / 2, 462);
+    items.forEach(([type, text], i) => {
+      const spr = getItemSprite(type), s = (spr.width / SPR) * 1.2, y = 132 + i * 29;
+      ctx.drawImage(spr, 54 - s / 2, y - s / 2, s, s);
+      ctx.font = `13px ${FONT_JP}`;
+      ctx.fillStyle = '#ece6ff';
+      ctx.fillText(text, 78, y - 7);
+    });
+    this.head(ctx, '残機', 40, 318);
+    this.rows(ctx, [['点を', `${EXTEND_POINTS.join('・')} 個`], ['', '集めるたびに 1 つ増える']], 40, 344, 20, 40);
+    this.head(ctx, '霊力', 330, 96);
+    ctx.font = `13px ${FONT_JP}`;
+    ctx.fillStyle = '#ece6ff';
+    ['1.00 ごとに、いっしょに撃つ玉が増える（4 つまで）。', '最大になった瞬間、画面の弾が消える。', '被弾すると 0.50 下がる。'].forEach((s, i) => ctx.fillText(s, 330, 122 + i * 20, 292));
+    this.head(ctx, '高速と低速', 330, 200);
+    const kinds = PLAYER_IDS.flatMap(id => PLAYER_TYPES[id].shotDesc.map((s, k) => [k ? '' : CHARA_INFO[id].name, s]));
+    this.rows(ctx, kinds, 330, 226, 20, 74, 12);
+    this.head(ctx, 'スペルカード', 330, 326);
+    ctx.font = `13px ${FONT_JP}`;
+    ctx.fillStyle = '#ece6ff';
+    ['被弾もボムもなしで倒すと「取得」になり、', '大きなボーナスが入る。', '「耐久」のスペルは、時間まで避けきれば取得。'].forEach((s, i) => ctx.fillText(s, 330, 352 + i * 20, 292));
+  }
+  drawTouch(ctx) {
+    this.head(ctx, 'スマホ・タブレット', 40, 96);
+    this.rows(ctx, [
+      ['移動', 'なぞった向きと長さに合わせて動く'], // 実際は長さの 1.25 倍（低速は 0.75 倍）
+      ['', '指は自機の上になくてよい'],
+      ['ショット', '触れているあいだ自動で撃つ'],
+      ['', '指を離すと止まる'],
+      ['ボム', 'ボタンを 1 回タップ'],
+      ['低速', '押すたびに、低速と高速が入れかわる'],
+      ['II', '一時停止'],
+      ['余白', '画面の外をなぞっても動かせる'],
+    ], 40, 124, 23, 66);
+    this.head(ctx, '練習するとき', 40, 326);
+    ctx.font = `13px ${FONT_JP}`;
+    ctx.fillStyle = '#ece6ff';
+    ['プラクティスでは、面を 1 つだけ遊べる。', 'その中の「スペルカード練習」では、会ったことのある', 'スペルカードを 1 枚ずつ、何度でも試せる。'].forEach((s, i) => ctx.fillText(s, 40, 352 + i * 20, 280));
+    this.head(ctx, 'エキストラの「方違え」', 350, 96);
+    // 方位盤の見本（北が凶方、東が次の凶方）
+    const cx = 400, cy = 176, r = 34;
+    ctx.save();
+    ctx.translate(cx, cy);
+    ctx.fillStyle = 'rgba(28,18,8,0.8)';
+    ctx.beginPath(); ctx.arc(0, 0, r + 5, 0, TAU); ctx.fill();
+    [[0, 'rgba(255,90,40,0.9)'], [2, 'rgba(255,220,120,0.45)']].forEach(([i, col]) => {
+      const a = dirAngle(i);
+      ctx.fillStyle = col;
+      ctx.beginPath(); ctx.moveTo(0, 0); ctx.arc(0, 0, r, a - Math.PI / 8, a + Math.PI / 8); ctx.closePath(); ctx.fill();
+    });
+    ctx.strokeStyle = 'rgba(255,215,120,0.8)';
+    ctx.lineWidth = 1.2;
+    ctx.beginPath(); ctx.arc(0, 0, r, 0, TAU);
+    for (let i = 0; i < 8; i++) { const a = dirAngle(i); ctx.moveTo(Math.cos(a) * 7, Math.sin(a) * 7); ctx.lineTo(Math.cos(a) * r, Math.sin(a) * r); }
+    ctx.stroke();
+    ctx.font = `700 12px ${FONT_JP}`;
+    ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+    ctx.fillStyle = '#fff4d0';
+    ['北', '東', '南', '西'].forEach((ch, j) => { const a = dirAngle(j * 2); ctx.fillText(ch, Math.cos(a) * (r - 10), Math.sin(a) * (r - 10)); });
+    ctx.restore();
+    this.rows(ctx, [['赤', 'いまの凶方'], ['金', '次の凶方']], 454, 156, 24, 26);
+    ctx.font = `13px ${FONT_JP}`;
+    ctx.fillStyle = '#ece6ff';
+    ['赤く光る方角（凶方）へ向かって動くと', '「祟り」がたまり、そちらの画面の端から', '自機をねらう弾が飛んでくる。', '', 'ほかの方角へ動くか、止まれば静まる。', '回りこんで避けるのが、方違え。'].forEach((s, i) => ctx.fillText(s, 350, 232 + i * 21, 272));
   }
 }
 
@@ -982,6 +1084,11 @@ class ResultScene {
       ['グレイズ', String(g.graze)],
       ['コンティニュー', String(g.continues)],
     ];
+    // 表の下地（雲や家並みの上でも読めるように、左右がとける帯）
+    const band = ctx.createLinearGradient(110, 0, 530, 0);
+    band.addColorStop(0, 'rgba(8,4,24,0)'); band.addColorStop(0.12, 'rgba(8,4,24,0.62)'); band.addColorStop(0.88, 'rgba(8,4,24,0.62)'); band.addColorStop(1, 'rgba(8,4,24,0)');
+    ctx.fillStyle = band;
+    ctx.fillRect(110, 102, 420, rows.length * 28 + 8);
     rows.forEach(([k, v], i) => {
       const y = 120 + i * 28;
       ctx.textAlign = 'left';

@@ -13,7 +13,7 @@ const DIALOGUE_PORTRAIT_SCALE = 5;
 function dialogueEffect(a, g) {
   // 難易度で曲が変わることがある（SONGS の byDiff）
   if (a.bgm) { const id = songForDiff(a.bgm); Sound.playBgm(id); g.showBgmTitle(id); }
-  if (a.title) g.bossTitle = { id: a.title, frame: 0 };
+  if (a.title) g.bossTitle = { id: a.title, frame: 0, low: !g.chokotto }; // low：立ち絵の顔に重ならないように、会話の枠のすぐ上に出す
   if (a.event && g.bg && g.bg.event) g.bg.event(a.event);
 }
 // 会話を飛ばすとき（ちょこっとプレイ。2.22.0）：台詞は出さずに、演出の行だけを順に起こす

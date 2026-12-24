@@ -369,6 +369,20 @@ function drawBossHud(ctx, g) {
     ctx.lineWidth = 1;
     ctx.strokeRect(5.5, 19.5, w + 1, 5);
   }
+  // 耐久スペル：体力のかわりに「耐久」の札と、残り時間の帯（青）を出す
+  if (ph && ph.survival) {
+    const x0 = 42, w = FIELD_W - 54 - x0, kk = clamp(b.timer / (ph.time * 60), 0, 1);
+    ctx.font = `700 12px ${FONT_JP}`;
+    ctx.textAlign = 'left';
+    strokeText(ctx, '耐久', 6, 23, '#bfe4ff', 'rgba(0,0,0,0.9)', 3);
+    ctx.fillStyle = 'rgba(0,0,0,0.5)';
+    ctx.fillRect(x0, 21, w, 4);
+    ctx.fillStyle = '#7cc8ff';
+    ctx.fillRect(x0, 21, w * kk, 4);
+    ctx.strokeStyle = 'rgba(255,255,255,0.35)';
+    ctx.lineWidth = 1;
+    ctx.strokeRect(x0 - 0.5, 20.5, w + 1, 5);
+  }
   // 残り時間（10秒からは、秒が変わるたびに少し大きくなって戻る）
   if (ph) {
     const sec = Math.max(0, Math.ceil(b.timer / 60));
@@ -404,7 +418,8 @@ function drawSpellName(ctx, g) {
   const x = FIELD_W - 8;
   // ボスや自機が重なっている時は薄くする（濃さ sp.cover は GameScene.update で進める）
   const b = g.boss, p = g.player;
-  sp.covered = t >= 1 && !!((b && b.y < 96 && b.x > x - w - 40) || (p.y < 90 && p.x > x - w - 50));
+  // 自機が重なるときは弾が見えるように大きく、ボスだけのときは名前が読めるように少しだけ薄くする
+  sp.covered = t < 1 ? 0 : p.y < 90 && p.x > x - w - 50 ? 1 : b && b.y < 96 && b.x > x - w - 40 ? 0.35 : 0;
   const fade = Math.min(1, f / 15), ta = fade * (1 - 0.45 * sp.cover);
   ctx.globalAlpha = fade * (1 - 0.75 * sp.cover);
   const grad = ctx.createLinearGradient(x - w - 40, 0, x, 0);
@@ -424,6 +439,10 @@ function drawSpellName(ctx, g) {
     const bonus = g.spellFailed ? 'Failed' : padScore(g.spellBonus, 8);
     const hist = `History ${sp.history.got}/${sp.history.tried}`;
     strokeText(ctx, `Bonus ${bonus}   ${hist}`, x, y + 20, g.spellFailed ? '#a0a0b8' : '#ffe8b0', 'rgba(0,0,0,0.9)', 2.5);
+    if (b && b.phase && b.phase.survival && f < 420) { // 耐久スペルの決まり（はじめだけ）
+      ctx.font = `600 12px ${FONT_JP}`;
+      strokeText(ctx, '倒せないスペル。時間まで避けきれば取得', x, y + 38, '#bfe4ff', 'rgba(0,0,0,0.9)', 3);
+    }
   }
   ctx.globalAlpha = 1;
 }
@@ -505,6 +524,14 @@ function drawBossTitle(ctx, g) {
   const a = f < 20 ? f / 20 : f > 160 ? (200 - f) / 40 : 1;
   const info = CHARA_INFO[bt.id];
   ctx.globalAlpha = Math.max(0, a);
+  ctx.save();
+  if (bt.low) { // 会話の枠（y=350〜）のすぐ上。後ろに、左がとける暗い帯
+    ctx.translate(0, 52);
+    const g2 = ctx.createLinearGradient(FIELD_W - 250, 0, FIELD_W, 0);
+    g2.addColorStop(0, 'rgba(8,4,24,0)'); g2.addColorStop(0.4, 'rgba(8,4,24,0.62)'); g2.addColorStop(1, 'rgba(8,4,24,0.72)');
+    ctx.fillStyle = g2;
+    ctx.fillRect(FIELD_W - 250, info.kana ? 211 : 221, 250, info.kana ? 65 : 55);
+  }
   ctx.textAlign = 'right';
   ctx.textBaseline = 'middle';
   if (info.title !== '？？？') {
@@ -518,6 +545,7 @@ function drawBossTitle(ctx, g) {
   }
   ctx.font = `800 26px ${FONT_JP}`;
   strokeText(ctx, info.name, FIELD_W - 18, 260, info.color, 'rgba(0,0,0,0.9)', 4);
+  ctx.restore();
   ctx.globalAlpha = 1;
 }
 
@@ -525,6 +553,7 @@ function drawMessages(ctx, g) {
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
   g.messages.forEach((m, i) => {
+    if (g.dialogue && m.frame < m.life - MSG_FADE) return; // 会話のあいだは出さない（終わってから出る）
     const a = m.frame < 10 ? m.frame / 10 : m.frame > m.life - 20 ? (m.life - m.frame) / 20 : 1;
     ctx.globalAlpha = Math.max(0, a);
     const y = 162 + i * 46;
@@ -538,8 +567,10 @@ function drawMessages(ctx, g) {
     ctx.font = `italic 700 24px ${FONT_EN}`;
     strokeText(ctx, m.text, FIELD_W / 2, y, m.color, 'rgba(0,0,0,0.85)', 4);
     if (m.sub) {
-      ctx.font = `700 15px ${FONT_NUM}`;
-      strokeText(ctx, m.sub, FIELD_W / 2, y + 22, '#ffffff', 'rgba(0,0,0,0.85)', 3);
+      // 説明の文が2行のときは配列で渡す
+      const subs = [].concat(m.sub);
+      ctx.font = `700 ${subs.length > 1 ? 14 : 15}px ${FONT_NUM}`;
+      subs.forEach((s, k) => strokeText(ctx, s, FIELD_W / 2, y + 22 + k * (subs.length > 1 ? 20 : 0) + (subs.length > 1 ? 4 : 0), '#ffffff', 'rgba(0,0,0,0.85)', 3));
     }
     ctx.restore();
   });

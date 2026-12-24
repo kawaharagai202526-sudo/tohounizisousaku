@@ -91,6 +91,11 @@
   }
   #startFull:hover, #startFull:focus-visible { background: rgba(40, 24, 90, 0.92); outline: none; }
   #startFull[hidden], #start[hidden] + #startFull { display: none; }
+  /* 縦に持ったスマホ：板が題の副題に重ならないように、少し下げる */
+  @media (pointer: coarse) and (orientation: portrait) {
+    #start { padding: 12px 34px; transform: translateY(18px); }
+    #startFull { transform: translateY(12px); }
+  }
   #hint {
     display: none;
     margin: 0;

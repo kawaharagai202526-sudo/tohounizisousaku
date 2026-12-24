@@ -382,20 +382,22 @@ function bulletSheetRect(type, color) {
 
 // 弾の絵のまわりに、暗いふちを付ける（明るい背景や弾どうしの重なりでも、1つずつ見分けられるように）。
 // 絵の形（透けかた）を暗い色で塗ったものを、8方向に少しずらして絵の下に敷く。大きさと当たり判定は変わらない
+// 茶・煤の弾は、暗い茶色や黒の背景にまぎれるので、暗いふちの内側に明るいふちも付ける（2.25.0。BULLET_EDGE_LIGHT）
 const BULLET_EDGE = { color: 'rgb(10,6,24)', w: 0.9, a: 0.55 };
-function addBulletEdge(c) {
+const BULLET_EDGE_LIGHT = { brown: { color: 'rgb(255,226,178)', w: 0.75, a: 0.5 }, soot: { color: 'rgb(226,220,246)', w: 0.75, a: 0.6 } };
+function addBulletEdge(c, edge = BULLET_EDGE) {
   const w = c.width, h = c.height;
   const sil = makeCanvas(w, h), sx = sil.getContext('2d');
   sx.drawImage(c, 0, 0);
   sx.globalCompositeOperation = 'source-in';
-  sx.fillStyle = BULLET_EDGE.color;
+  sx.fillStyle = edge.color;
   sx.fillRect(0, 0, w, h);
   const x = c.getContext('2d');
   x.save();
   x.setTransform(1, 0, 0, 1, 0, 0);
   x.globalCompositeOperation = 'destination-over';
-  x.globalAlpha = BULLET_EDGE.a;
-  const d = BULLET_EDGE.w * SPR;
+  x.globalAlpha = edge.a;
+  const d = edge.w * SPR;
   for (let i = 0; i < 8; i++) x.drawImage(sil, Math.cos((i / 8) * TAU) * d, Math.sin((i / 8) * TAU) * d);
   x.restore();
 }
@@ -415,7 +417,10 @@ function getBulletSprite(type, color) {
       x.scale(SPR, SPR);
       x.translate(def.size / 2, def.size / 2);
       def.draw(x, BCOL[color] || BCOL.white);
-      if (!def.additive) addBulletEdge(c);
+      if (!def.additive) {
+        if (BULLET_EDGE_LIGHT[color]) addBulletEdge(c, BULLET_EDGE_LIGHT[color]);
+        addBulletEdge(c);
+      }
     }
     spriteCache.set(key, c);
   }

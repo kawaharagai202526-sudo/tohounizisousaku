@@ -22,6 +22,7 @@ const Settings = { lives: clamp(Math.round(Store.get('lives', 3)), 0, 5), bullet
 const PRACTICE_POWER = [100, 250, 400, 400, 400, 400]; // プラクティス開始時の霊力（面ごと）
 const EXTRA_POWER = 400;                               // エキストラステージ開始時の霊力
 const REVENGE_KINDS = new Set(['fairy', 'foot', 'kedama', 'hand', 'handEye', 'bug', 'bigfairy']);
+const MSG_FADE = 20;                                   // 画面のまん中の文字が消えるまでのフレーム数
 const MAX_CONTINUES = 3;                               // コンティニューできる回数（2.14.0 でユーザーの指定「上限は３回」）
 
 // ------------------------------------------------------------
@@ -468,7 +469,8 @@ class GameScene {
     const target = this.spellBgKind ? 1 : 0;
     this.spellBgAlpha = clamp(this.spellBgAlpha + (target ? 0.03 : -0.03), 0, 1);
     if (this.spellBgKind) this.lastSpellBg = this.spellBgKind;
-    for (const m of this.messages) m.frame++;
+    // 会話のあいだに出た文字は、会話が終わってから出す（立ち絵に重ねない）。消えかけの文字だけ、そのまま消す
+    for (const m of this.messages) if (!this.dialogue || m.frame >= m.life - MSG_FADE) m.frame++;
     this.messages = this.messages.filter(m => m.frame < m.life);
     if (this.stageTitle) this.stageTitle.frame++;
     if (this.bossTitle) this.bossTitle.frame++;
@@ -478,7 +480,7 @@ class GameScene {
     if (this.spell) {
       this.spell.frame++;
       // ボスや自機と本当に重なるあいだは、スペル名をなめらかに薄くする（重なりは描画で調べて sp.covered に入れる）
-      this.spell.cover += ((this.spell.covered ? 1 : 0) - this.spell.cover) * 0.12;
+      this.spell.cover += (this.spell.covered - this.spell.cover) * 0.12;
     }
     if (this.boss) { // 体力ゲージ：減ったぶんは赤く残ってから追いつく
       const b = this.boss, kk = bossHpRate(b);
@@ -613,7 +615,7 @@ class GameScene {
       }
       case 'bomb':
         this.bombs = Math.min(this.bombs + 1, 8);
-        this.msg('Spell Card Get!', '#80ffa0');
+        this.msg('Bomb Up!!', '#80ffa0'); // 2.24.x までは「Spell Card Get!」で、スペルカードを取得した知らせとまぎらわしかった
         break;
       case 'life': this.extend(); break;
       case 'star': this.score += 1500; break;
@@ -808,6 +810,9 @@ class GameScene {
     this.bullets.cancelAll(true);
     // ちょこっとプレイは会話を飛ばす（曲・ボスの名前・背景の演出だけは、会話の中の順に起こす）
     if (this.chokotto) { applyDialogueEffects(lines, this); return; }
+    // 「Get Spell Card Bonus!!」などの文字が出ていたら、読めるだけ待って（長くて 50 フレーム）、すっと消してから話しはじめる
+    for (let i = 0; i < 50 && this.messages.some(m => m.frame < 90); i++) yield;
+    for (const m of this.messages) m.frame = Math.max(m.frame, m.life - MSG_FADE);
     this.dialogue = new Dialogue(lines, this);
     while (!this.dialogue.done) yield;
     this.dialogue = null;
@@ -843,7 +848,7 @@ class GameScene {
     if (spell) {
       this.spellsSeen++;
       this.spellBonus = base;
-      this.spell = { name: ph.name, frame: 0, history: SpellHistory.get(ph.name, book), cover: 0, covered: false };
+      this.spell = { name: ph.name, frame: 0, history: SpellHistory.get(ph.name, book), cover: 0, covered: 0 };
       SpellHistory.bump(ph.name, 'tried', book);
       Sound.se('spell');
       this.cutin = { id: boss.id, frame: 0 };

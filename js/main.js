@@ -128,7 +128,10 @@ function bootGame() {
 
   const start = document.getElementById('start');
   const begin = () => {
-    if (start) start.hidden = true;
+    if (start && !start.hidden) {
+      start.hidden = true;
+      if (Game.scene instanceof TitleScene) Game.scene.hold = TITLE_HOLD; // 開始のために押したキー・タップで、項目まで選ばれないように
+    }
     Sound.unlock();
     canvas.focus();
   };

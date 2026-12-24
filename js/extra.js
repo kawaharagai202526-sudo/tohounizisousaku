@@ -27,11 +27,18 @@ function setKyou(g, dir, o = {}) {
   if (!g.kyou) g.kyou = { meter: 0, timer: 0, px: g.player.x, py: g.player.y, cur: null };
   Object.assign(g.kyou, { dir, next: o.next ?? null, power: o.power ?? 1 });
 }
-// 初めて凶方が出るときの説明（1回のプレイで1回だけ）
-function kyouHelp(g) {
+// 初めて凶方が出るときの説明（1回のプレイで1回だけ）。
+// ボス戦が始まる前の、弾のないところで見せる（2.25.0。前は弾が飛んでいるあいだに出ていて読めなかった）。Z で飛ばせる
+const KYOU_HELP_FRAMES = 210;
+function* kyouHelp(g) {
   if (g.kyouHelped) return;
   g.kyouHelped = true;
-  g.msg('方違え', '#ffb070', '光る方角（凶方）へ向かうと祟りの弾が来る', 300);
+  setKyou(g, 'boss');
+  g.kyou.demo = true; // 見せるだけ（祟りはたまらない）
+  const m = g.msg('方違え', '#ffb070', ['赤く光る方角（凶方）へ動くと、祟りの弾が来る', '左下の方位盤：赤＝いまの凶方　金＝次の凶方'], KYOU_HELP_FRAMES);
+  for (let f = 0; f < KYOU_HELP_FRAMES && !(f > 30 && (Input.pressed('shot') || Input.anyTap())); f++) yield;
+  m.frame = Math.max(m.frame, m.life - MSG_FADE);
+  g.kyou.demo = false;
 }
 
 // いまの凶方（八方の番号。'all' は -1、なしは null）
@@ -52,7 +59,7 @@ function updateKyou(g) {
   const dx = p.x - k.px, dy = p.y - k.py;
   k.px = p.x; k.py = p.y;
   k.cur = kyouIndex(g);
-  if (p.state !== 'normal' || g.dialogue || k.cur === null || p.bomb) { k.meter = Math.max(0, k.meter - 0.05); k.toward = false; return; }
+  if (p.state !== 'normal' || g.dialogue || k.demo || k.cur === null || p.bomb) { k.meter = Math.max(0, k.meter - 0.05); k.toward = false; return; }
   const v = Math.hypot(dx, dy);
   let toward = 0;
   if (v > 0.3) toward = k.cur === -1 ? 1 : (dx * KYOU_DIRS[k.cur].x + dy * KYOU_DIRS[k.cur].y) / v;
@@ -125,9 +132,22 @@ function drawKyouDial(ctx, g) {
   if (!k || (k.cur === null && k.next === null)) return;
   const cx = 30, cy = FIELD_H - 32, r = 21;
   const blink = 0.5 + 0.5 * Math.sin(g.frame * 0.2);
+  // 凶方へ動いて祟りがたまるあいだは、自機のまわりにも凶方の向きを細い弧で出す（方位盤を見なくても分かるように）
+  if (k.cur !== null && k.meter > 0.04 && g.player.state === 'normal') {
+    const p = g.player, a = k.cur === -1 ? 0 : dirAngle(k.cur), half = k.cur === -1 ? Math.PI : 0.5;
+    ctx.strokeStyle = `rgba(255,96,50,${0.3 + 0.55 * k.meter})`;
+    ctx.lineWidth = 2;
+    ctx.beginPath(); ctx.arc(p.x, p.y, 34, a - half, a + half); ctx.stroke();
+  }
   ctx.save();
   ctx.globalAlpha = dist(g.player.x, g.player.y, cx, cy) < 70 ? 0.3 : 0.92;
   ctx.translate(cx, cy);
+  if (k.demo) { // 説明のあいだは、方位盤に目が行くように輪を広げる
+    const q = (g.frame % 40) / 40;
+    ctx.strokeStyle = `rgba(255,220,130,${0.9 * (1 - q)})`;
+    ctx.lineWidth = 2;
+    ctx.beginPath(); ctx.arc(0, 0, r + 6 + q * 26, 0, TAU); ctx.stroke();
+  }
   ctx.fillStyle = 'rgba(28,18,8,0.65)';
   ctx.beginPath(); ctx.arc(0, 0, r + 4, 0, TAU); ctx.fill();
   for (let i = 0; i < 8; i++) {
@@ -865,7 +885,7 @@ EXTRA_STAGES.push({
     Sound.se('spark');
     yield 40;
     yield* g.talk(STORY.extra[g.charId].before);
-    kyouHelp(g);
+    yield* kyouHelp(g);
     g.holdFire = false; // 栂尾が撃たれたところから止めていた自機の弾を、ここから撃てるように戻す
     yield* g.fight(boss, KONJIN_PHASES);
     g.kyou = null;

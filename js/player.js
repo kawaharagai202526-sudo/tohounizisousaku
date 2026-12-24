@@ -20,7 +20,7 @@ const PLAYER_TYPES = {
     sprite: { image: 'player', h: 30, ax: 0.3, ay: 0.52 },
     shotDesc: ['高速移動：ホーミングアミュレット', '低速移動：パスウェイジョンニードル'],
     bombName: '霊符「夢想封印」',
-    desc: '誘導弾で敵を自動で狙う、扱いやすいタイプ。\nボムは画面中の敵を追いかける光の玉。',
+    desc: '誘導弾で敵を自動で狙う、\n扱いやすいタイプ。\nボムは画面中の敵を\n追いかける光の玉。', // 11 文字までで改行（語のとちゅうで切れないように）
     bombInvuln: 250,
     makeBomb: p => new FantasySeal(p),
     focusLaser: false,
@@ -48,7 +48,7 @@ const PLAYER_TYPES = {
     sprite: { image: 'marisaPlayer', h: 30, ax: 0.58, ay: 0.5 },
     shotDesc: ['高速移動：マジックミサイル', '低速移動：イリュージョンレーザー'],
     bombName: '恋符「マスタースパーク」',
-    desc: '攻撃力と移動速度に優れたパワータイプ。\nボムは前方を焼き払う極太レーザー。',
+    desc: '攻撃力と移動速度に\n優れたパワータイプ。\nボムは前方を焼き払う\n極太レーザー。',
     bombInvuln: 270,
     makeBomb: p => new MasterSpark(p),
     focusLaser: true,
@@ -109,7 +109,7 @@ const OPT_LAYOUT = {
 // ------------------------------------------------------------
 // 自機の弾の太さの倍率（見た目と当たり判定。2.14.0 でユーザーの指定「弾を1.3倍太くする」。魔理沙の低速のレーザーも）
 const PSHOT_THICK = 1.3;
-const PSHOT_ALPHA = 0.8; // 自機の弾の濃さ（敵の弾のじゃまにならないように、少し透かす）
+const PSHOT_ALPHA = 0.62; // 自機の弾の濃さ（敵の弾・アイテムとまぎれないように透かす。2.24.0 は 0.8）
 
 class PShot {
   constructor(kind, x, y, vx, vy, dmg) {

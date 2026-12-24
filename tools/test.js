@@ -2357,6 +2357,106 @@ test('2.25.0：縦持ちのスマホで、指だけでスペルカード練習�
   });
 }, { noPage: true });
 
+test('2.25.0：操作説明は3ページ（Z・タップ・←→ でめくる。最後で戻る。どのページからも X で戻る）', async ({ page }) => {
+  const r = await page.evaluate(() => {
+    const press = a => { Input.just[a] = true; T.step(1); T.step(1); };
+    const tap = (x, y) => { Input.tapQueue.push({ x, y }); T.step(1); T.step(1); };
+    const at = () => Game.scene instanceof ManualScene ? Game.scene.page : `${Game.scene.constructor.name}:${TITLE_ITEMS[Game.scene.sel].id}`;
+    const open = p => { Game.setScene(new ManualScene(p)); T.step(12); };
+    const out = [];
+    open(0); press('left'); out.push(at()); press('shot'); out.push(at()); press('right'); out.push(at()); press('right'); out.push(at()); press('left'); out.push(at());
+    press('shot'); press('shot'); out.push(at());
+    open(0); tap(400, 300); out.push(at()); tap(100, 300); out.push(at()); tap(30, 20); out.push(at());
+    open(1); press('bomb'); out.push(at());
+    return out.join();
+  });
+  assert(r === '0,1,2,2,1,TitleScene:manual,1,0,TitleScene:manual,TitleScene:manual', `ページ: ${r}`);
+});
+
+test('2.25.0：会話のあいだは、画面のまん中の文字を出さない（終わってから出る）・ボスの名前は会話の枠の上に出す', async ({ page }) => {
+  const r = await page.evaluate(() => {
+    const out = {}, seen = [];
+    const fill = CanvasRenderingContext2D.prototype.fillText;
+    CanvasRenderingContext2D.prototype.fillText = function (t, ...a) { seen.push([String(t), this.getTransform().f / this.getTransform().d + a[1]]); return fill.call(this, t, ...a); };
+    const drawn = t => { seen.length = 0; Game.draw(); return seen.filter(s => s[0] === t).map(s => Math.round(s[1])); };
+    Game.setScene(new GameScene({ difficulty: 1, character: 'reimu', stage: 1, practice: true, seed: 3 })); G.cheat = true; T.step(30); G.skipToBoss();
+    let i = 0; while (!G.dialogue && i++ < 3000) T.step(1, 60);
+    const m = G.msg('テストの文字', '#fff'); T.step(40);
+    out.hidden = drawn('テストの文字').length + '/' + m.frame;
+    while (!(G.bossTitle && G.bossTitle.frame > 40) && i++ < 6000) { if (G.dialogue && G.dialogue.lineFrame > 20) Input.just.shot = true; T.step(1, 60); }
+    out.low = !!(G.bossTitle && G.bossTitle.low);
+    out.nameY = Math.min(...drawn(CHARA_INFO[G.bossTitle.id].name)); // 話している人の名前（枠の中）より上にあるほう
+    while (G.dialogue && i++ < 9000) { if (G.dialogue.lineFrame > 20) Input.just.shot = true; T.step(1, 60); }
+    T.step(10); out.after = drawn('テストの文字').length;
+    CanvasRenderingContext2D.prototype.fillText = fill;
+    return out;
+  });
+  assert(r.hidden === '0/0' && r.after === 1, `文字: ${JSON.stringify(r)}`);
+  assert(r.low && r.nameY > 300 && r.nameY < 350, `名前: ${JSON.stringify(r)}`);
+});
+
+test('2.25.0：耐久スペルは「耐久」と残り時間の帯を出す（ふつうのスペルには出さない）・ボムのアイテムは Bomb Up!!', async ({ page }) => {
+  const r = await page.evaluate(() => {
+    const seen = [], fill = CanvasRenderingContext2D.prototype.fillText;
+    CanvasRenderingContext2D.prototype.fillText = function (t, ...a) { seen.push(String(t)); return fill.call(this, t, ...a); };
+    const has = c => { Game.setScene(new GameScene({ difficulty: c.diff ?? 1, character: 'reimu', practice: true, spellPractice: true, ...c.opts })); let i = 0; while (!(G.spell && G.spell.frame > 80) && i++ < 900) { G.player.invuln = 9; T.step(1, 90); } seen.length = 0; Game.draw(); return seen.includes('耐久'); };
+    const cards = spellPracticeTabs(1).flatMap(t => t.cards.map(c => ({ ...c, diff: t.diff })));
+    const out = { surv: cards.filter(c => c.survival).map(has).join(), n: cards.filter(c => c.survival).length, normal: has(cards[0]) };
+    G.collectItem({ type: 'bomb', x: 100, y: 300 }); out.msg = G.messages.map(m => m.text).join();
+    CanvasRenderingContext2D.prototype.fillText = fill;
+    return out;
+  });
+  assert(r.surv === 'true,true,true' && r.n === 3 && r.normal === false, `耐久: ${JSON.stringify(r)}`);
+  assert(r.msg.includes('Bomb Up!!') && !r.msg.includes('Spell Card Get'), `文字: ${r.msg}`);
+});
+
+test('2.25.0：方違えの説明は、エキストラのボス戦が始まる前に弾のないところで出る（祟りはたまらない・Z で飛ばせる・1回だけ）', async ({ page }) => {
+  const r = await page.evaluate(() => {
+    const go = skip => {
+      Game.setScene(new GameScene({ difficulty: EXTRA_DIFF, character: 'reimu', stage: 0, extra: true, seed: 3 })); G.cheat = true; T.step(30, 30); G.skipToBoss();
+      let i = 0; while (!(G.kyou && G.kyou.demo) && i++ < 9000) { if (G.dialogue && G.dialogue.lineFrame > 20) Input.just.shot = true; T.step(1, 90); }
+      let n = 0, meter = 0, bullets = 0;
+      while (G.kyou.demo && n < 600) { if (skip && n === 60) Input.just.shot = true; G.player.y = 200 + (n % 40) * -2; T.step(1, 30); if (G.kyou.demo) meter = Math.max(meter, G.kyou.meter); bullets = Math.max(bullets, G.bullets.list.length); n++; }
+      const hp = G.boss.hp; T.step(120, 60);
+      return { n, meter, bullets, started: !!G.bossPhases, hp: hp > 0 };
+    };
+    return [go(false), go(true)];
+  });
+  assert(r.every(x => x.meter === 0 && x.bullets === 0 && x.started && x.hp), `説明: ${JSON.stringify(r)}`);
+  assert(r[0].n >= 200 && r[0].n <= 215 && r[1].n <= 65, `長さ: ${JSON.stringify(r)}`);
+});
+
+test('2.25.0：開始の板が出ているあいだはタイトルの項目を出さない・開始に押したキーでゲームが始まらない', async ({ page }) => {
+  const r = await page.evaluate(() => {
+    const st = document.getElementById('start'), out = {};
+    st.hidden = false; Game.setScene(new TitleScene()); T.step(30);
+    out.waiting = Game.scene.rects.length;
+    st.click(); Input.just.shot = true; T.step(1);
+    out.held = Game.scene instanceof TitleScene;
+    T.step(20); out.items = Game.scene.rects.length === Game.scene.items.length;
+    Input.just.shot = true; T.step(1); T.step(1); out.go = Game.scene.constructor.name;
+    return out;
+  });
+  assert(r.waiting === 0 && r.held && r.items && r.go === 'DifficultyScene', JSON.stringify(r));
+});
+
+test('2.25.0：茶と煤の弾には明るいふちが付く（大きさ・当たり判定は同じ）・スペル名の薄さはボスだけなら少し', async ({ page }) => {
+  const r = await page.evaluate(() => {
+    // 明るいふちを付けたときと付けないときで、同じ弾の絵をくらべる
+    const lum = (type, color) => { spriteCache.clear(); const c = getBulletSprite(type, color), d = c.getContext('2d').getImageData(0, 0, c.width, c.height).data; let s = 0; for (let i = 0; i < d.length; i += 4) s += (d[i] + d[i + 1] + d[i + 2]) * d[i + 3] / 765; return { s, w: c.width, h: c.height }; };
+    const type = Object.keys(BTYPES).find(t => !BTYPES[t].additive), save = { ...BULLET_EDGE_LIGHT }, out = { edge: Object.keys(save).join() };
+    out.rim = Object.keys(save).map(c => { const on = lum(type, c); delete BULLET_EDGE_LIGHT[c]; const off = lum(type, c); BULLET_EDGE_LIGHT[c] = save[c]; return on.s > off.s * 1.02 && on.w === off.w && on.h === off.h; }).join();
+    spriteCache.clear();
+    const cards = spellPracticeTabs(1).flatMap(t => t.cards);
+    Game.setScene(new GameScene({ difficulty: 1, character: 'reimu', practice: true, spellPractice: true, ...cards[0].opts }));
+    let i = 0; while (!(G.spell && G.spell.frame > 90) && i++ < 900) { G.player.invuln = 9; T.step(1, 90); }
+    const at = (bx, by, px, py) => { G.boss.x = bx; G.boss.y = by; G.player.x = px; G.player.y = py; Game.draw(); return G.spell.covered; };
+    out.cov = [at(100, 200, 190, 400), at(340, 60, 190, 400), at(340, 60, 340, 60)].join();
+    return out;
+  });
+  assert(r.edge === 'brown,soot' && r.rim === 'true,true' && r.cov === '0,0.35,1', JSON.stringify(r));
+});
+
 test('1ファイル版が最新', async () => {
   const { build, out } = require('./build-single.js');
   assert(fs.existsSync(out) && fs.readFileSync(out, 'utf8') === build(), 'dist/zashiki.html が古い。node tools/build-single.js を実行してください');
