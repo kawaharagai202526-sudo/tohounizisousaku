@@ -196,7 +196,8 @@ const DIFF_DESC = [
 class DifficultyScene {
   constructor(mode) {
     this.mode = mode;
-    this.sel = Store.get('lastDiff', 1);
+    const last = Store.get('lastDiff', 1);
+    this.sel = [0, 1, 2, 3].includes(last) ? last : 1;
     this.frame = 0;
   }
   update() {
@@ -882,7 +883,7 @@ class ResultScene {
     ctx.textAlign = 'center';
     if (this.newRecord) { // 題と表のあいだ
       ctx.font = `800 16px ${FONT_JP}`;
-      strokeText(ctx, '★ ハイスコア更新！ ★', SCREEN_W / 2, 94, '#ffe070', 'rgba(0,0,0,0.8)', 3);
+      strokeText(ctx, '★ ハイスコア更新！ ★', SCREEN_W / 2, 91, '#ffe070', 'rgba(0,0,0,0.8)', 3);
     }
     this.rects = drawMenuList(ctx, this.items, this.sel, SCREEN_W / 2, 384, 30, { size: 18, align: 'center', shift: 0, hitH: 30 });
     // エキストラの解放（本編をクリアしたときだけなので、項目は「タイトルへ」1つ）。エキストラの面がまだないときは、解放したことだけを知らせる
@@ -894,6 +895,6 @@ class ResultScene {
     ctx.textAlign = 'center';
     ctx.font = `12px ${FONT_JP}`;
     ctx.fillStyle = 'rgba(220,210,255,0.8)';
-    ctx.fillText(Input.isTouch ? 'タップで選択' : '↑↓：選択　Z：決定', SCREEN_W / 2, 470);
+    ctx.fillText(Input.isTouch ? 'タップで選択' : this.items.length > 1 ? '↑↓：選択　Z：決定' : 'Z：決定', SCREEN_W / 2, 470);
   }
 }

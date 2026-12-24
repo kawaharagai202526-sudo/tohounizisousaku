@@ -13,8 +13,8 @@ const Sound = {
   echoIn: null,
   noiseBuf: null,
   pulseWave: null,
-  bgmVolume: Store.get('bgmVol', 0.7),
-  seVolume: Store.get('seVol', 0.7),
+  bgmVolume: clamp(Store.get('bgmVol', 0.7), 0, 1),
+  seVolume: clamp(Store.get('seVol', 0.7), 0, 1),
   muted: Store.get('muted', false),
   duck: 1, // 一時停止中は BGM を小さくする倍率（音量の設定やミュートを変えても保つ）
   pending: new Map(), // このフレームに鳴らす効果音（名前 → オプション）

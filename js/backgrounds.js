@@ -1092,7 +1092,7 @@ class CollapseBG {
     if (this.rumble > 0) this.rumble--;
   }
   draw(ctx) {
-    const sh = this.rumble > 0 ? this.rumble * 0.25 : 0;
+    const sh = this.rumble > 0 && !(G && G.bg === this && G.halted) ? this.rumble * 0.25 : 0; // 止めているあいだは揺らさない
     ctx.save();
     // 屋敷がかたむいていく：床をゆっくり回す
     const ang = -0.035 + Math.sin(this.t * 0.004) * 0.025;

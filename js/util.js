@@ -78,9 +78,13 @@ const Store = {
   get(key, def) {
     try {
       const v = localStorage.getItem(this.prefix + key);
-      return v === null ? def : JSON.parse(v);
+      if (v === null) return def;
+      const x = JSON.parse(v);
+      return def == null || this.sameKind(x, def) ? x : def; // 形がちがう値（こわれた・手で直した）は、はじめの値にする
     } catch (e) { return def; }
   },
+  // 数・文字・真偽・オブジェクトの形が同じか（null と配列は、オブジェクトとは別のもの）
+  sameKind(x, def) { return typeof x === typeof def && x !== null && Array.isArray(x) === Array.isArray(def); },
   set(key, value) {
     try { localStorage.setItem(this.prefix + key, JSON.stringify(value)); } catch (e) { /* 保存できなくても続行 */ }
   },

@@ -99,13 +99,14 @@
     font-size: 13px;
     color: var(--ink-dim);
   }
-  @media (orientation: portrait) and (max-width: 720px) {
+  @media (pointer: coarse) and (orientation: portrait) and (max-width: 720px) {
     body { padding-inline: 0; } /* 縦持ちは左右の余白をなくして、画面を少しでも大きく */
     #hint { display: block; padding-inline: 12px; text-wrap: balance; }
   }
   /* 縦持ちのスマホで遊んでいるあいだ：弾幕を幅いっぱいに。情報欄とボタンは弾幕の下（js/main.js の VIEW_TALL） */
   body.tall-play #wrap { align-items: flex-start; padding-block: 0; }
   body.tall-play #hint { display: none; }
+  body.tall-tight #adminHotspot { pointer-events: none; }
 
   /* ---------- フィードバックの画面のボタン（js/menus.js の FeedbackScene がキャンバスの上に重ねる） ---------- */
   #feedbackUI {

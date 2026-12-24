@@ -18,7 +18,7 @@ const EXTRA_STAGES = [];
 const EXTRA_UNLOCK = { open: true, minDiff: 1, noContinue: true };
 const EXTEND_POINTS = [50, 125, 250, 400, 600];
 // lives：初期残機  bulletSprites：弾の見た目をスプライト（img/bullets.png）にするか（試験用。2.19.0）
-const Settings = { lives: Store.get('lives', 3), bulletSprites: Store.get('bulletSprites', false) };
+const Settings = { lives: clamp(Math.round(Store.get('lives', 3)), 0, 5), bulletSprites: Store.get('bulletSprites', false) };
 const PRACTICE_POWER = [100, 250, 400, 400, 400, 400]; // プラクティス開始時の霊力（面ごと）
 const EXTRA_POWER = 400;                               // エキストラステージ開始時の霊力
 const REVENGE_KINDS = new Set(['fairy', 'foot', 'kedama', 'hand', 'handEye', 'bug', 'bigfairy']);
@@ -100,10 +100,14 @@ const BOSS_HP_SCALE = { non: 0.9, spell: 0.8 };
 const SpellHistory = {
   data: Store.get('spells', {}),
   key(name) { return `${DIFF}:${G.charId}:${name}`; },
-  get(name) { return this.data[this.key(name)] || { got: 0, tried: 0 }; },
+  // 1枚ぶんの記録。形がおかしいとき（こわれた保存データ）は 0 回から数える
+  get(name) {
+    const d = this.data[this.key(name)], n = v => (Number.isFinite(v) && v > 0 ? Math.floor(v) : 0);
+    return { got: n(d && d.got), tried: n(d && d.tried) };
+  },
   bump(name, field) {
     const k = this.key(name);
-    const d = this.data[k] || { got: 0, tried: 0 };
+    const d = this.get(name);
     d[field]++;
     this.data[k] = d;
     Store.set('spells', this.data);
@@ -192,6 +196,9 @@ class GameScene {
     // 描画が update より先に呼ばれても大丈夫なように、ここでステージを組み立てる
     this.startStage(startStage);
   }
+
+  // 進んでいないあいだ（一時停止・コンティニューの画面）。画面の揺れも止める
+  get halted() { return this.paused || !!this.continueMenu; }
 
   // タイトルへ戻るときに選んでおく項目（遊んだ種類）
   get titleItem() { return this.extra ? 'extra' : this.chokotto ? 'chokotto' : this.practice ? 'practice' : 'start'; }
@@ -628,12 +635,15 @@ class GameScene {
   updateContinue() {
     const m = this.continueMenu;
     m.frame++;
-    if (Input.repeat('up') || Input.repeat('down')) { m.sel = 1 - m.sel; Sound.se('cursor'); }
+    if (m.frame <= 30) return; // 避けている最中の操作で決まらないように、出てすぐは受けつけない
+    // よけながら方向キーを押したまま開くことが多いので、押しっぱなしでは動かさない（repeat は使わない）
+    if (Input.pressed('up') || Input.pressed('down')) { m.sel = 1 - m.sel; Sound.se('cursor'); }
     const tap = fieldMenuTap(2);
     if (tap >= 0) m.sel = tap;
-    if ((Input.pressed('shot') || tap >= 0) && m.frame > 20) {
+    if (Input.pressed('shot') || tap >= 0) {
       Sound.se('ok');
       if (m.sel === 0) {
+        Input.dropMove();
         this.continues++;
         this.score = this.continues;
         this.lives = this.initialLives;
@@ -655,33 +665,56 @@ class GameScene {
     this.paused = true;
     this.pauseSel = 0;
     this.pauseFrame = 0;
+    this.pauseAsk = null;                     // 「はい／いいえ」をたずねている項目（'retry'・'title'）
     Sound.se('pause');
     Sound.duck = 0.35; // BGM を小さくする（画面が変わると Game.setScene が戻す）
     Sound.applyVolume();
   }
   closePause() {
     this.paused = false;
+    Input.dropMove(); // 止まっているあいだになぞったぶんで、自機が飛ばないように
     Sound.duck = 1;
     Sound.applyVolume();
   }
+  // 一時停止の項目
+  get pauseItems() {
+    // 「いいえ」を下に置く：「最初からやり直す」と同じ場所なので、続けて2回押しても「はい」にならない
+    if (this.pauseAsk) return [{ id: 'yes', label: 'はい' }, { id: 'no', label: 'いいえ' }];
+    return [{ id: 'resume', label: 'ゲームを再開' }, { id: 'retry', label: '最初からやり直す' }, { id: 'title', label: 'タイトルに戻る' }];
+  }
   updatePause() {
     this.pauseFrame++;
-    const n = 3;
+    const items = this.pauseItems, n = items.length;
     if (Input.repeat('up')) { this.pauseSel = (this.pauseSel + n - 1) % n; Sound.se('cursor'); }
     if (Input.repeat('down')) { this.pauseSel = (this.pauseSel + 1) % n; Sound.se('cursor'); }
     const tap = fieldMenuTap(n);
     if (tap >= 0) this.pauseSel = tap;
-    if (Input.pressed('pause') || Input.pressed('bomb')) { this.closePause(); return; }
+    if (Input.pressed('pause') || Input.pressed('bomb')) {
+      if (this.pauseAsk) this.askPause(null); else this.closePause();
+      return;
+    }
     if ((Input.pressed('shot') || tap >= 0) && this.pauseFrame > 5) {
       Sound.se('ok');
-      if (this.pauseSel === 0) this.closePause();
-      else if (this.pauseSel === 1) {
-        Game.setScene(new GameScene({ ...this.opts, seed: undefined }));
-      } else {
-        this.saveHiScore();
-        Game.setScene(new TitleScene(this.titleItem));
-      }
+      const id = items[this.pauseSel].id;
+      if (id === 'resume') this.closePause();
+      else if (id === 'no') this.askPause(null);
+      // 通しのプレイ（本編・エキストラ・ちょこっとプレイ）が終わる項目は、一度たしかめる。プラクティスはすぐ動く
+      else if (id !== 'yes' && !this.practice) this.askPause(id);
+      else this.leaveTo(id === 'yes' ? this.pauseAsk : id);
     }
+  }
+  // 「はい／いいえ」をたずねる（id が null なら、もとの項目へ戻る）
+  askPause(id) {
+    const back = this.pauseAsk;
+    this.pauseAsk = id;
+    this.pauseSel = id ? 1 : Math.max(0, this.pauseItems.findIndex(it => it.id === back));
+    this.pauseFrame = 0;
+  }
+  // このプレイをやめて移る。'retry'：同じ条件で最初から／'title'：タイトルへ
+  leaveTo(id) {
+    this.saveHiScore(); // やり直すときも、そこまでのハイスコアは残す
+    if (id === 'retry') Game.setScene(new GameScene({ ...this.opts, seed: undefined }));
+    else Game.setScene(new TitleScene(this.titleItem));
   }
 
   // ---------------- ボス戦 ----------------
@@ -847,7 +880,7 @@ class GameScene {
     ctx.beginPath();
     ctx.rect(FIELD_X, FIELD_Y, FIELD_W, FIELD_H);
     ctx.clip();
-    const sh = this.shake > 0 ? Math.min(this.shake, 8) * 0.5 : 0;
+    const sh = this.shake > 0 && !this.halted ? Math.min(this.shake, 8) * 0.5 : 0;
     ctx.translate(FIELD_X + (sh ? frand(-sh, sh) : 0), FIELD_Y + (sh ? frand(-sh, sh) : 0));
     // 画面が揺れているあいだは、背景をほんの少し大きく描いて、端に黒いすき間を出さない
     ctx.save();
@@ -900,7 +933,11 @@ class GameScene {
       ctx.fillStyle = `rgba(${this.flash.color},${Math.max(0, this.flash.a)})`;
       ctx.fillRect(-8, -8, FIELD_W + 16, FIELD_H + 16); // 画面が揺れているときも、端に黒いすき間を出さない
     }
-    if (this.paused) drawFieldMenu(ctx, '一時停止', ['ゲームを再開', '最初からやり直す', 'タイトルに戻る'], this.pauseSel, Input.isTouch ? 'タップで選択' : 'Esc / X で再開');
+    if (this.paused) {
+      const ask = this.pauseAsk;
+      drawFieldMenu(ctx, ask === 'retry' ? '最初からやり直しますか？' : ask ? 'タイトルに戻りますか？' : '一時停止', this.pauseItems.map(it => it.label), this.pauseSel,
+        ask ? 'いまのプレイはここで終わります' : Input.isTouch ? 'タップで選択' : 'Esc / X で再開');
+    }
     if (this.continueMenu) drawFieldMenu(ctx, '満身創痍', ['コンティニューする', 'あきらめる'], this.continueMenu.sel, `コンティニューはあと ${MAX_CONTINUES - this.continues} 回`);
     ctx.restore();
     drawSidePanel(ctx, this);

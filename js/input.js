@@ -112,7 +112,9 @@ const Input = {
   onMarginDown(e) {
     if (e.pointerType === 'mouse' || this.suspended) return;
     const g = Game.scene, t = e.target;
-    if (!(g instanceof GameScene) || g.paused || g.continueMenu) return;
+    // エンドロールの「押しているあいだ早送り」も、余白で効くようにする
+    const play = g instanceof GameScene && !g.halted;
+    if (!play && !(g instanceof StaffRollScene)) return;
     if (t === this.canvas || (t.closest && t.closest('button, a, input, textarea, select, #adminHotspot, #feedbackUI, #start'))) return;
     this.firstInput();
     e.preventDefault();
@@ -129,6 +131,7 @@ const Input = {
     if (!ptr || ptr.role !== 'move') return;
     e.preventDefault();
     const p = this.toLogical(e);
+    if (ptr.lx === null) { ptr.lx = p.x; ptr.ly = p.y; return; } // dropMove のあと：いまの位置から数えなおす
     this.moveDX += p.x - ptr.lx;
     this.moveDY += p.y - ptr.ly;
     ptr.lx = p.x;
@@ -158,6 +161,13 @@ const Input = {
   setTouchButtons(list) {
     this.touchButtons = list;
     for (const b of list) if (b.toggle) this.virtual[b.action] = false;
+  },
+
+  // たまった移動量を捨てる。指をつけたままなら、次に動いたところから数えなおす。
+  // 遊んでいないあいだ（メニュー・一時停止など）になぞったぶんや、画面の大きさが変わる前の座標で、自機が飛ばないように
+  dropMove() {
+    this.moveDX = this.moveDY = 0;
+    for (const p of this.pointers.values()) if (p.role === 'move') p.lx = null;
   },
 
   consumeMove() {

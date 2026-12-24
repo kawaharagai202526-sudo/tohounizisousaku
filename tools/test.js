@@ -1799,8 +1799,8 @@ const PHONE_WIDE = { viewport: { width: 844, height: 390 }, hasTouch: true, isMo
 const PHONE_TALL = { viewport: { width: 390, height: 664 }, hasTouch: true, isMobile: true };
 
 // 別の端末の設定でゲームを開いて調べる（終わったら閉じる。ページのエラーも失敗にする）
-async function withGame(browser, options, fn) {
-  const game = await openGame(browser, options);
+async function withGame(browser, options, fn, query = '', setup = null) {
+  const game = await openGame(browser, options, query, setup);
   try {
     await game.page.evaluate(() => { document.getElementById('start').hidden = true; });
     await fn(game);
@@ -1866,6 +1866,8 @@ test('2.24.0：リザルトから「もう一度」「面を選びなおす」�
       // 一時停止の「タイトルに戻る」も同じ項目を選ぶ
       Game.setScene(new GameScene({ difficulty: 1, character: PLAYER_IDS[0], stage: 0, ...opts }));
       wait(30); G.openPause(); wait(10); G.pauseSel = 2; press('shot');
+      // 通しのプレイでは「はい／いいえ」を聞かれる（2.25.0）。はじめは「いいえ」、上が「はい」
+      if (Game.scene.pauseAsk) { wait(10); press('up'); wait(1); press('shot'); }
       out[name] = { ids, first, early, to, pause: where() };
     }
     // 「もう一度」と「面を選びなおす」は、同じ条件
@@ -2097,6 +2099,146 @@ test('2.24.0：縦持ちのスマホで遊んでいるあいだは、情報欄�
       assert(r, `縦持ちのスマホではないのに縦の画面になった: ${JSON.stringify(options)}`);
     });
   }
+}, { noPage: true });
+
+test('2.25.0：遊んでいないあいだになぞったぶんで自機が飛ばない（もう一度・一時停止・コンティニュー・回転）', async ({ browser }) => {
+  await withGame(browser, PHONE_TALL, async ({ page, context }) => {
+    const cdp = await context.newCDPSession(page);
+    const touch = (type, touchPoints) => cdp.send('Input.dispatchTouchEvent', { type, touchPoints });
+    const pos = () => page.evaluate(() => [Math.round(G.player.x), Math.round(G.player.y)].join());
+    await page.evaluate(() => { Game.setScene(new GameScene({ difficulty: 1, character: PLAYER_IDS[0], stage: 0, practice: true, seed: 1 })); G.cheat = true; T.step(100); });
+    const vp = page.viewportSize(), x = 60, y = await page.evaluate(() => Math.round(Game.canvas.getBoundingClientRect().bottom) - 30); // 弾幕の下の情報欄
+    // 指をつけたまま終わり、リザルトで指が動いて離れてから「もう一度」
+    await touch('touchStart', [{ x: 120, y, id: 1 }]);
+    await page.evaluate(() => { G.finish('gameover'); T.step(5); });
+    await touch('touchMove', [{ x: 160, y: y - 40, id: 1 }]);
+    await page.waitForTimeout(40);
+    await touch('touchEnd', []);
+    await page.evaluate(() => { T.step(60); Input.just.shot = true; T.step(2); });
+    const again = await pos();
+    // 一時停止のあいだになぞって、再開
+    await page.evaluate(() => { G.cheat = true; T.step(60); G.openPause(); T.step(10); });
+    await touch('touchStart', [{ x, y, id: 2 }]);
+    await touch('touchMove', [{ x: x + 60, y: y - 60, id: 2 }]);
+    await page.waitForTimeout(40);
+    const paused = await pos();
+    await page.evaluate(() => { G.closePause(); T.step(1); });
+    const resumed = await pos();
+    // つけたままの指を、そのまま動かせば動く
+    for (const dx of [61, 81, 101]) { await touch('touchMove', [{ x: x + dx, y: y - 60, id: 2 }]); await page.waitForTimeout(40); }
+    await page.evaluate(() => T.step(1));
+    const moved = await pos();
+    // 指をつけたまま横に回す
+    await page.setViewportSize({ width: vp.height, height: vp.width });
+    await page.waitForFunction(() => Game.view === VIEW_WIDE, null, { polling: 50 });
+    await touch('touchMove', [{ x: 300, y: 200, id: 2 }]);
+    await page.waitForTimeout(40);
+    await page.evaluate(() => T.step(1));
+    const rotated = await pos();
+    await touch('touchEnd', []);
+    // コンティニューの画面でなぞって、続ける
+    const cont = await page.evaluate(() => {
+      G.continueMenu = { sel: 0, frame: 0 }; T.step(40);
+      Input.moveDX = 90; Input.moveDY = -90;
+      Input.just.shot = true; T.step(1);
+      return [G.continueMenu, Input.moveDX, Input.moveDY].join();
+    });
+    assert(again === '192,400', `もう一度の始まりの場所: ${again}`);
+    assert(resumed === paused, `停止中になぞったぶんで動いた: ${paused} → ${resumed}`);
+    assert(Number(moved.split(',')[0]) > Number(resumed.split(',')[0]) + 10, `再開のあと、つけたままの指で動かない: ${resumed} → ${moved}`);
+    assert(rotated === moved, `回したら動いた: ${moved} → ${rotated}`);
+    assert(cont === ',0,0', `コンティニュー: ${cont}`);
+  });
+}, { noPage: true });
+
+test('2.25.0：コンティニューは方向キーの押しっぱなしで入れかわらない・通しのプレイをやめるときは「はい／いいえ」・やり直してもハイスコアが残る', async ({ page }) => {
+  const r = await page.evaluate(() => {
+    const press = a => { Input.just[a] = true; T.step(1); T.step(1); };
+    const play = o => { Game.setScene(new GameScene({ difficulty: 1, character: PLAYER_IDS[0], stage: 0, seed: 1, ...o })); T.step(30); };
+    const out = {};
+    play({});
+    Input.debugHold.add('down'); T.step(5);
+    G.onOutOfLives();
+    const sels = new Set();
+    for (let i = 0; i < 90; i++) { T.step(1); sels.add(G.continueMenu.sel); }
+    Input.debugHold.clear(); T.step(1);
+    out.held = [...sels].join();
+    press('down'); out.pressed = G.continueMenu.sel;
+    // 一時停止：通しのプレイは、やめる前にたずねる
+    play({}); G.score = 7777777;
+    const g = G;
+    G.openPause(); T.step(10); G.pauseSel = 1; press('shot');
+    out.ask = [G === g, G.pauseAsk, G.pauseItems[G.pauseSel].id].join();
+    T.step(10); press('shot'); out.no = [G === g, G.pauseAsk, G.pauseItems[G.pauseSel].id].join();
+    T.step(10); press('shot'); T.step(10); press('bomb'); out.back = [G.paused, G.pauseAsk].join();
+    T.step(10); press('shot'); T.step(10); press('up'); press('shot');
+    out.yes = [G !== g, Game.scene === G, Store.get(`hi_1_${PLAYER_IDS[0]}`, 0)].join();
+    // プラクティスは、すぐやり直せる
+    play({ practice: true }); const p = G;
+    G.openPause(); T.step(10); G.pauseSel = 1; press('shot');
+    out.practice = G !== p;
+    // 止めているあいだは、画面の揺れも止まる
+    play({}); G.shake = 30; G.openPause(); T.step(5);
+    out.shaking = Game.shaking;
+    return out;
+  });
+  assert(r.held === '0' && r.pressed === 1, `コンティニューの選択: ${JSON.stringify(r)}`);
+  assert(r.ask === 'true,retry,no' && r.no === 'true,,retry' && r.back === 'true,', `はい／いいえ: ${JSON.stringify(r)}`);
+  assert(r.yes === 'true,true,7777777', `やり直したときのハイスコア: ${JSON.stringify(r)}`);
+  assert(r.practice && !r.shaking, `プラクティスのやり直し・停止中の揺れ: ${JSON.stringify(r)}`);
+});
+
+test('2.25.0：保存データの形がおかしくても、ボス戦が始まり、記録と設定ははじめの値になる', async ({ browser }) => {
+  for (const bad of ['5', 'null', '"x"', '[]', '{"1:reimu:瓦符「鬼の視線」":5}', '{"1:reimu:瓦符「鬼の視線」":{"got":"a","tried":null}}']) {
+    await withGame(browser, {}, async ({ page }) => {
+      const r = await page.evaluate(() => {
+        startBossTest({ boss: 'nokiba', phase: 2, diff: 1, char: 'reimu' });
+        G.cheat = true;
+        let i = 0;
+        while (!G.spell && i++ < 600) T.step(1, 1);
+        T.step(60);
+        return [G.spell && G.spell.name, SpellHistory.get('瓦符「鬼の視線」').tried, Settings.lives, Sound.bgmVolume, Sound.seVolume, G.hiScore, new DifficultyScene('game').sel, new CharacterScene('game', 1).sel].join();
+      });
+      assert(r === '瓦符「鬼の視線」,1,3,0.7,0.7,1000000,1,0', `spells が ${bad}: ${r}`);
+    }, '', context => context.addInitScript(bad => {
+      const s = { spells: bad, lives: '"x"', bgmVol: '"x"', seVol: 'null', hi_1_reimu: '"zzz"', lastDiff: '9', lastChar: '7', saveVersion: '5' };
+      for (const k in s) localStorage.setItem('zashiki.' + k, s[k]);
+    }, bad));
+  }
+}, { noPage: true });
+
+test('2.25.0：縦持ちの低い画面では、遊んでいるあいだ左上の隠しボタンを押せない（タイトルと、余りのある画面では押せる）', async ({ browser }) => {
+  for (const [width, height, covered] of [[375, 553, true], [360, 560, true], [320, 454, true], [390, 664, false]]) {
+    await withGame(browser, { viewport: { width, height }, hasTouch: true, isMobile: true }, async ({ page }) => {
+      const open = async () => {
+        await page.touchscreen.tap(20, 10); // 左上の隠しボタンの場所
+        await page.waitForTimeout(150);
+        return page.evaluate(() => { const o = !document.getElementById('adminOverlay').hidden; if (o) Admin.close(); return o; });
+      };
+      assert(await open(), `${width}×${height}：タイトルで隠しボタンが押せない`);
+      await page.evaluate(() => { Game.setScene(new GameScene({ difficulty: 1, character: PLAYER_IDS[0], stage: 0, seed: 1 })); G.cheat = true; T.step(60); });
+      assert(await open() === !covered, `${width}×${height}：遊んでいるあいだの隠しボタン（押せないはず：${covered}）`);
+      await page.evaluate(() => { Game.setScene(new TitleScene()); T.step(5); });
+      assert(await open(), `${width}×${height}：タイトルへ戻ったあと、隠しボタンが押せない`);
+    });
+  }
+}, { noPage: true });
+
+test('2.25.0：エンドロールは、画面の外の余白を押しているあいだも早送りになる', async ({ browser }) => {
+  await withGame(browser, PHONE_WIDE, async ({ page, context }) => {
+    const cdp = await context.newCDPSession(page);
+    const touch = (type, touchPoints) => cdp.send('Input.dispatchTouchEvent', { type, touchPoints });
+    await page.evaluate(() => { Game.setScene(new StaffRollScene(new GameScene({ difficulty: 1, character: PLAYER_IDS[0], stage: 0, seed: 1 }))); T.step(5); });
+    const left = await page.evaluate(() => Game.canvas.getBoundingClientRect().left);
+    assert(left > 60, `左の余白がない: ${left}`);
+    const moved = () => page.evaluate(() => { const a = Game.scene.scroll; T.step(30, 30); return Game.scene.scroll - a; });
+    const slow = await moved();
+    await touch('touchStart', [{ x: 30, y: 200 }]);
+    const fast = await moved();
+    await touch('touchEnd', []);
+    const after = await moved();
+    assert(fast > slow * 4 && Math.abs(after - slow) < 0.01, `早送り: ${[slow, fast, after]}`);
+  });
 }, { noPage: true });
 
 test('1ファイル版が最新', async () => {

@@ -24,7 +24,7 @@ const Game = {
   // 画面が揺れているあいだは、描くたびに位置が変わる
   get shaking() {
     const s = this.scene;
-    return s instanceof GameScene && (s.shake > 0 || !!(s.bg && s.bg.rumble > 0));
+    return s instanceof GameScene && !s.halted && (s.shake > 0 || !!(s.bg && s.bg.rumble > 0));
   },
 
   setScene(s) {
@@ -35,6 +35,7 @@ const Game = {
     if (Sound.duck !== 1) { Sound.duck = 1; Sound.applyVolume(); }
     this.fade = 1;
     this.needDraw = true;
+    Input.dropMove(); // 前の画面でなぞったぶんを、次の画面に持ちこまない
     if (s.enter) s.enter();
   },
 
@@ -87,14 +88,18 @@ const Game = {
     const cssW = Math.floor(v.w * s), cssH = Math.floor(v.h * s);
     this.canvas.style.width = cssW + 'px';
     this.canvas.style.height = cssH + 'px';
-    // 縦持ち：上に寄せて、余りは下に（指でなぞる場所）。左上の隠しボタン（高さ32px）には、余りがあればかからないように下げる
-    this.canvas.style.marginTop = tall ? `${clamp(availH - cssH, 0, 32)}px` : '';
+    // 縦持ち：上に寄せて、余りは下に（指でなぞる場所）。左上の隠しボタン（高さ32px）には、余りがあればかからないように下げる。
+    // 余りが足りずに重なるときは、遊んでいるあいだだけ隠しボタンを押せなくする（タイトルなどでは押せる）
+    const gap = clamp(availH - cssH, 0, 32);
+    this.canvas.style.marginTop = tall ? `${gap}px` : '';
+    document.body.classList.toggle('tall-tight', tall && gap < 32);
     const dpr = Math.min(window.devicePixelRatio || 1, 2);
     const k = Math.min(s * dpr, 2.5);
     this.canvas.width = Math.round(v.w * k);
     this.canvas.height = Math.round(v.h * k);
     this.scale = this.canvas.width / v.w;
     this.needDraw = true; // キャンバスの大きさを変えると中身が消える
+    Input.dropMove();     // 指の前の位置は、変わる前の座標なので使わない
   },
 };
 
