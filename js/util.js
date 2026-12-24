@@ -202,7 +202,8 @@ function wrapSentence(ctx, text, maxW) {
 
 // 会話などの文を、言葉の切れ目で折り返す（「邪魔す／るなんて」のように語の途中で切らない。2.26.0）。
 // ブラウザの語の区切り（Intl.Segmenter）を使い、ひらがなだけの語（助詞・語尾など）と行頭に来ない記号は、前の語につなげる。
-// 切れ目が行の 55% より前にしかないときや、Intl.Segmenter がない古いブラウザでは、文字の単位で折り返す（wrapText）
+// 切れ目は行の 55% より後ろを使う。そこになければ、残りが1行に収まる場合に限り、30% より後ろの切れ目を使う（行の数は増えない）。
+// どちらもないときや、Intl.Segmenter がない古いブラウザでは、文字の単位で折り返す（wrapText）
 const WORD_SEG = typeof Intl !== 'undefined' && Intl.Segmenter ? new Intl.Segmenter('ja', { granularity: 'word' }) : null;
 const WORD_KEEP = ['付喪神', '人里', '座敷様', '座敷わらし', '受け止め', '上がり込', 'かわりない', '家守', '滑沢', '栂尾', '家鳴', '凶方']; // ブラウザが途中で区切ってしまう語
 function phraseCuts(s) {
@@ -222,12 +223,15 @@ function wrapPhrase(ctx, text, maxW) {
   const out = [];
   for (let s of text.split('\n')) {
     while (wrapText(ctx, s, maxW).length > 1) {
-      let cut = 0;
+      let cut = 0, early = 0;
       for (const i of phraseCuts(s)) {
         const w = ctx.measureText(s.slice(0, i)).width;
         if (w > maxW) break;
         if (w > maxW * 0.55) cut = i;
+        else if (w > maxW * 0.3) early = i;
       }
+      // 後ろのほうに切れ目がないときは、残りが1行に収まるなら、前のほうの切れ目で折る（行の数は増えない）
+      if (!cut && early && wrapText(ctx, s.slice(early), maxW).length === 1) cut = early;
       if (!cut) cut = wrapText(ctx, s, maxW)[0].length;
       out.push(s.slice(0, cut));
       s = s.slice(cut);

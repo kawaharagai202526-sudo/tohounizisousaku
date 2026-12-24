@@ -2526,10 +2526,16 @@ test('2.26.0：会話の折り返しは言葉の切れ目（どの台詞も3行�
     walk(STORY);
     for (const t of texts) { const w = wrapPhrase(ctx, t, FIELD_W - 28 - 32); if (w.length > 3 || w.join('') !== t.replace(/\n/g, '') || w.some(l => ctx.measureText(l).width > FIELD_W - 28 - 16)) bad.push(t); }
     const one = wrapPhrase(ctx, '勝手になんて言わないで！ やっといいお家が見つかって、家鳴も栂尾も喜んでたのに、邪魔するなんてひどい！', FIELD_W - 60);
-    return { n: texts.size, bad, one, long: wrapPhrase(ctx, 'あ'.repeat(60), 200).length > 1 };
+    // 後ろのほうに言葉の切れ目がない文は、前のほうの切れ目で折る（文字の単位だと、言葉の途中で切れていた5文）
+    const five = [['住む人がいないと家守もいらなくなっちゃうのかな', 'っちゃうの/かな'], ['違う！違う！わしはただ空き家でくつろいでいただけじゃ', 'でい/ただけ'],
+      ['くそっ、座敷様を逃がさなきゃいけないってのに……！', 'っての/に'], ['あんなたいそうな屋敷をたてて、そこらじゅうの家を古びさせたことにはかわりないでしょ', 'かわり/ない'],
+      ['住む家がなかったお前をほっとけなかったんだろ', 'んだ/ろ']];
+    const cut = five.map(([t, ng]) => { const w = wrapPhrase(ctx, t, FIELD_W - 28 - 32), s = w.join('/'); return s.includes(ng) || w.length > 3 || w.join('') !== t ? s : null; }).filter(Boolean);
+    return { n: texts.size, bad, one, long: wrapPhrase(ctx, 'あ'.repeat(60), 200).length > 1, cut };
   });
   assert(r.n > 150 && !r.bad.length && r.long, JSON.stringify(r));
   assert(!r.one.some(l => /^(る|つかって|するなんて)/.test(l)), `語の途中で切れている: ${r.one.join(' / ')}`);
+  assert(!r.cut.length, `言葉の途中で切れている: ${r.cut.join('｜')}`);
 });
 
 test('2.26.0：エンディング・エンドロール・クリアのリザルトは、屋敷のない景色（メニューの背景を使わない）', async ({ page }) => {
@@ -2600,6 +2606,27 @@ test('2.26.0：3〜5面の前半に、その面だけの編隊がある（通り
   assert(r.gap0 >= 130 && r.gap3 >= 80 && r.half, `ふすま: ${JSON.stringify(r)}`);
   assert(r.march === 'true,3', `子分の行列: ${JSON.stringify(r)}`);
 });
+
+test('2.26.0：エンドロールの終わりは、画面の外の余白のタップでも進む（早送りで押しつづけた指では進まない）', async ({ browser }) => {
+  await withGame(browser, PHONE_WIDE, async ({ page, context }) => {
+    const cdp = await context.newCDPSession(page);
+    const touch = (type, touchPoints) => cdp.send('Input.dispatchTouchEvent', { type, touchPoints });
+    const at = [{ x: 30, y: 200 }]; // 画面の外の余白
+    const now = () => page.evaluate(() => [Game.scene.constructor.name, !!Game.scene.done].join());
+    await page.evaluate(() => { Game.setScene(new StaffRollScene(new GameScene({ difficulty: 1, character: PLAYER_IDS[0], stage: 0, seed: 1 }))); T.step(5); });
+    await touch('touchStart', at);
+    await page.evaluate(() => { for (let i = 0; i < 3000 && !Game.scene.done; i++) T.step(1, 90); T.step(150, 30); });
+    const held = await now();
+    await touch('touchEnd', []);
+    await page.evaluate(() => T.step(30, 30));
+    const released = await now();
+    await touch('touchStart', at);
+    await page.evaluate(() => T.step(2));
+    const again = await now();
+    await touch('touchEnd', []);
+    assert(held === 'StaffRollScene,true' && released === 'StaffRollScene,true' && again.startsWith('ResultScene'), `エンドロールの終わり: ${[held, released, again]}`);
+  });
+}, { noPage: true });
 
 test('1ファイル版が最新', async () => {
   const { build, out } = require('./build-single.js');
