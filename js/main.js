@@ -64,6 +64,13 @@ const Game = {
   },
 };
 
+// 全画面にして、できたら横向きに固定する（使えない端末では、そのまま始める）
+function goFullscreen() {
+  new Promise(ok => ok(document.documentElement.requestFullscreen({ navigationUI: 'hide' })))
+    .then(() => screen.orientation.lock('landscape'))
+    .catch(() => { /* 何もしない */ });
+}
+
 function bootGame() {
   document.title = GAME_INFO.title;
   const canvas = document.getElementById('game');
@@ -86,6 +93,16 @@ function bootGame() {
     canvas.focus();
   };
   if (start) {
+    // 指が主の端末では「タップ」の言葉にして、全画面が使えれば全画面ではじめるボタンも出す
+    if (Input.coarse) {
+      start.querySelector('.ja').textContent = 'タップしてはじめる';
+      start.querySelector('.en').textContent = 'Tap to start (sound on)';
+      const full = document.getElementById('startFull');
+      if (full && document.fullscreenEnabled) {
+        full.hidden = false;
+        full.addEventListener('click', () => { goFullscreen(); begin(); });
+      }
+    }
     start.addEventListener('click', begin);
     Input.onFirstInput = begin;
   }

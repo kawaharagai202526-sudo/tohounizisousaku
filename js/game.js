@@ -900,7 +900,7 @@ class GameScene {
       ctx.fillStyle = `rgba(${this.flash.color},${Math.max(0, this.flash.a)})`;
       ctx.fillRect(-8, -8, FIELD_W + 16, FIELD_H + 16); // 画面が揺れているときも、端に黒いすき間を出さない
     }
-    if (this.paused) drawFieldMenu(ctx, '一時停止', ['ゲームを再開', '最初からやり直す', 'タイトルに戻る'], this.pauseSel, 'Esc / X で再開');
+    if (this.paused) drawFieldMenu(ctx, '一時停止', ['ゲームを再開', '最初からやり直す', 'タイトルに戻る'], this.pauseSel, Input.isTouch ? 'タップで選択' : 'Esc / X で再開');
     if (this.continueMenu) drawFieldMenu(ctx, '満身創痍', ['コンティニューする', 'あきらめる'], this.continueMenu.sel, `コンティニューはあと ${MAX_CONTINUES - this.continues} 回`);
     ctx.restore();
     drawSidePanel(ctx, this);

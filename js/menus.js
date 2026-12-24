@@ -633,7 +633,7 @@ class OptionScene {
     if (tap >= 0) {
       const t = Input.taps[0];
       this.sel = tap;
-      if (tap < 4) delta = t.x > 400 ? 1 : -1;
+      if (tap < 4) delta = t.x > 460 ? 1 : -1; // 値（中心 x=460）の左の ◀ で減らし、右の ▶ で増やす
     }
     if (this.sel === 3 && Input.pressed('shot')) delta = 1; // 弾の見た目は Z でも切りかえられる
     if (delta && this.sel < 4) {
@@ -665,7 +665,7 @@ class OptionScene {
     });
     ctx.font = `12px ${FONT_JP}`;
     ctx.fillStyle = 'rgba(220,210,255,0.8)';
-    ctx.fillText('←→：変更　X：戻る', SCREEN_W / 2, 462);
+    ctx.fillText(Input.isTouch ? '◀ ▶ をタップで変更' : '←→：変更　X：戻る', SCREEN_W / 2, 462);
     drawBackButton(ctx);
   }
 }
@@ -811,7 +811,7 @@ class StaffRollScene {
     ctx.fillStyle = 'rgba(220,210,255,0.7)';
     if (this.done) {
       if (this.stopped > 60 && Math.floor(this.frame / 30) % 2 === 0) ctx.fillText(Input.isTouch ? 'タップでつづける' : 'Z でつづける', SCREEN_W / 2, 446);
-    } else if (!Input.isTouch) ctx.fillText('Z：早送り　X：とばす', SCREEN_W / 2, 466);
+    } else ctx.fillText(Input.isTouch ? '押しているあいだ早送り' : 'Z：早送り　X：とばす', SCREEN_W / 2, 466);
   }
 }
 

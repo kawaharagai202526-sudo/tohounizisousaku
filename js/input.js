@@ -32,11 +32,15 @@ const Input = {
   tapQueue: [],
   isTouch: false,
   realTouch: false,  // 本物のタッチ操作があったか
+  coarse: false,     // 指が主の端末（スマホ・タブレット）
   canvas: null,
   onFirstInput: null,
 
   init(canvas) {
     this.canvas = canvas;
+    // 指が主の端末では、さわる前からタッチの表示（ボタン・案内の言葉）にする
+    this.coarse = typeof matchMedia === 'function' && matchMedia('(pointer: coarse)').matches;
+    this.isTouch = this.coarse;
     // 文字の入力欄と、フィードバックの画面の部品で押したキーは、ゲームの操作に渡さない（Backspace や Z・X・M を打てるように）
     const typing = e => {
       const t = e.target;
@@ -65,6 +69,7 @@ const Input = {
     canvas.addEventListener('pointerup', up);
     canvas.addEventListener('pointercancel', up);
     canvas.addEventListener('contextmenu', e => e.preventDefault());
+    document.body.addEventListener('pointerdown', e => this.onMarginDown(e));
   },
 
   firstInput() {
@@ -102,6 +107,23 @@ const Input = {
     }
   },
 
+  // ゲーム中は、画面の外の余白をなぞっても自機を動かせる（指で弾が隠れないように）。
+  // 会話送りやメニューの選択はしないので、tapQueue には入れない。マウスでは動かせない
+  onMarginDown(e) {
+    if (e.pointerType === 'mouse' || this.suspended) return;
+    const g = Game.scene, t = e.target;
+    if (!(g instanceof GameScene) || g.paused || g.continueMenu) return;
+    if (t === this.canvas || (t.closest && t.closest('button, a, input, textarea, select, #adminHotspot, #feedbackUI, #start'))) return;
+    this.firstInput();
+    e.preventDefault();
+    this.realTouch = true;
+    this.isTouch = true;
+    const p = this.toLogical(e);
+    this.pointers.set(e.pointerId, { role: 'move', lx: p.x, ly: p.y });
+    // 指の動きはキャンバスで受け取る（onPointerMove・onPointerUp）
+    try { this.canvas.setPointerCapture(e.pointerId); } catch (err) { /* 無視 */ }
+  },
+
   onPointerMove(e) {
     const ptr = this.pointers.get(e.pointerId);
     if (!ptr || ptr.role !== 'move') return;
@@ -124,7 +146,7 @@ const Input = {
   endMouseControl() {
     this.pointers.clear();
     this.virtual = {};
-    this.isTouch = this.realTouch;
+    this.isTouch = this.realTouch || this.coarse;
   },
 
   // タッチで自機を動かしている最中か

@@ -29,6 +29,7 @@
     padding-inline: 16px;
     box-sizing: border-box;
     overflow: hidden;
+    touch-action: none; /* 余白をなぞって自機を動かすとき、ページが動いたり拡大したりしないように */
   }
   #wrap {
     position: relative;
@@ -71,6 +72,25 @@
   #start .en { font-family: "Cormorant Garamond", Georgia, serif; font-style: italic; font-size: 15px; color: var(--ink-dim); }
   #start:hover, #start:focus-visible { background: rgba(40, 24, 90, 0.92); outline: none; }
   #start[hidden] { display: none; }
+  /* 指が主の端末だけに出す、全画面ではじめるボタン（はじめる板の下。板が消えたら一緒に消える） */
+  #startFull {
+    position: absolute;
+    left: 0;
+    right: 0;
+    top: calc(50% + 58px);
+    width: fit-content;
+    margin-inline: auto;
+    padding: 10px 26px;
+    background: rgba(10, 6, 30, 0.88);
+    border: 1px solid rgba(214, 186, 120, 0.7);
+    color: var(--ink);
+    font: inherit;
+    font-size: 15px;
+    letter-spacing: 0.08em;
+    cursor: pointer;
+  }
+  #startFull:hover, #startFull:focus-visible { background: rgba(40, 24, 90, 0.92); outline: none; }
+  #startFull[hidden], #start[hidden] + #startFull { display: none; }
   #hint {
     display: none;
     margin: 0;
@@ -80,7 +100,8 @@
     color: var(--ink-dim);
   }
   @media (orientation: portrait) and (max-width: 720px) {
-    #hint { display: block; }
+    body { padding-inline: 0; } /* 縦持ちは左右の余白をなくして、画面を少しでも大きく */
+    #hint { display: block; padding-inline: 12px; }
   }
 
   /* ---------- フィードバックの画面のボタン（js/menus.js の FeedbackScene がキャンバスの上に重ねる） ---------- */
@@ -381,8 +402,9 @@
     <span class="ja">クリックしてはじめる</span>
     <span class="en">Click to start (sound on)</span>
   </button>
+  <button id="startFull" type="button" hidden>全画面ではじめる</button>
 </main>
-<p id="hint">横向きにすると大きな画面で遊べます。ドラッグで移動、右側のボタンでボム・低速。</p>
+<p id="hint">横向きにすると大きな画面で遊べます。画面の外の余白をなぞっても動かせます。右側のボタンでボム・低速。</p>
 <script src="js/util.js"></script>
 <script src="js/images.js"></script>
 <script src="js/input.js"></script>
