@@ -29,6 +29,9 @@
   `package.json` の `description`、`CLAUDE.md`、`CHANGELOG.md`
 - ステージの名前は各ステージの `name` / `nameEn`、キャラクターの名前は `CHARA_INFO`、
   スペルカードの名前はボスの攻撃の `name`、曲名は `SONGS` の `title`
+- スペルカードの名前を変えるときは、遊んだ人の記録が消えないように、`js/util.js` の `SPELL_RENAMES` に足して `SAVE_VERSION` を上げ、`migrateSave()` で
+  本編の履歴 `spells` と練習の履歴 `spellsPractice`（2.25.0）の**両方**を新しい名前に写す。スペルカード練習の一覧は、ボスの攻撃の `type: 'spell'` と
+  `minDiff` から自動で作る（js/game.js の `spellPracticeTabs`。1つのタブは 8 枚まで）
 
 ## メインメニューの背景
 
@@ -206,6 +209,8 @@ js/extra.js の `setKyou(g, 方角, { next, power })` で凶方を決める。�
 `'boss'`（ボスのいる方角）、`'all'`（四方塞がり。どこへ動いても凶）、`null`（なし）。`next` は次の凶方（方位盤で予告する）。
 `g.kyou` があると、毎フレーム `updateKyou` が自機の動きを見て祟り（`meter`）をため、凶方の画面の端から祟りの弾を撃つ。
 画面の左下の方位盤（`drawKyouDial`）と、凶方の端の赤い光（`drawKyouEdge`）で知らせる。面が終わるとき `g.kyou = null` にする。
+プレイヤーへの説明は `kyouHelp`（2.25.0 から）で、金神との戦いが始まる前（会話のあと、弾のないところ）に 3.5 秒出す。ジェネレーターなので `yield* kyouHelp(g)` で呼ぶ
+（1回のプレイで1回。Z・タップで飛ばせる。出ているあいだは `g.kyou.demo` が立ち、祟りはたまらない）。凶方を出す場所を前に移すときは、説明もその前に置く
 資料では凶方へ動くと家運ゲージも減ることになっているが、家運システムはまだ作っていない
 
 ## ストーリー
