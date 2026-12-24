@@ -134,70 +134,43 @@ function drawTouchButtons(ctx, list) {
   }
 }
 
-// 縦持ちのスマホの情報欄（フィールドの下。左右2列×4行と、ボタン）。中身は横の情報欄と同じで、ロゴだけない
-function drawTallPanel(ctx, g) {
-  const v = Game.view, xL = 34, xR = 214, vL = 196, vR = 370, rows = [484, 503, 522, 541];
-  ctx.drawImage(getFrameCanvas(), v.x, v.y, v.w, v.h);
-  ctx.textBaseline = 'middle';
-  const label = (t, x, y) => {
-    ctx.font = `600 12px ${FONT_JP}`;
-    ctx.textAlign = 'left';
-    strokeText(ctx, t, x, y, '#e8e0ff', 'rgba(0,0,0,0.8)', 3);
-  };
-  const value = (t, x, y, color = '#ffffff') => {
-    ctx.font = `700 14px ${FONT_NUM}`;
-    strokeDigits(ctx, t, x, y, 9.4, 'right', color, 'rgba(0,0,0,0.75)', 2.5);
-  };
-  ctx.font = `italic 700 18px ${FONT_EN}`;
-  ctx.textAlign = 'left';
-  strokeText(ctx, DIFF_NAMES[DIFF], xL, rows[0], DIFF_COLORS[DIFF], 'rgba(0,0,0,0.8)', 3);
-  if (g.practice || g.chokotto) {
-    ctx.font = `10px ${FONT_JP}`;
-    ctx.textAlign = 'right';
-    ctx.fillStyle = '#b8a8e0';
-    ctx.fillText(g.chokotto ? 'ちょこっとプレイ' : 'プラクティス', vL, rows[0]);
-  }
-  label('残り人数', xL, rows[1]);
-  drawStarIcons(ctx, Math.max(0, g.lives), 97, rows[1], '#ff6fb8', 8, 13.6, 6);
-  label('ボム', xL, rows[2]);
-  drawStarIcons(ctx, g.bombs, 97, rows[2], '#6af09a', 8, 13.6, 6);
-  label('霊力', xL, rows[3]);
-  if (g.power >= 400) {
-    ctx.font = `italic 700 16px ${FONT_EN}`;
-    ctx.textAlign = 'right';
-    ctx.fillStyle = '#ffe070';
-    ctx.fillText('MAX', vL, rows[3]);
-  } else value(`${(g.power / 100).toFixed(2)}/4.00`, vL, rows[3], '#ffb0b0');
-  label('ハイスコア', xR, rows[0]); value(padScore(g.hiScore), vR, rows[0], '#d8d0ff');
-  label('スコア', xR, rows[1]); value(padScore(g.score), vR, rows[1]);
-  label('グレイズ', xR, rows[2]); value(String(g.graze), vR, rows[2]);
-  label('点', xR, rows[3]);
-  const next = EXTEND_POINTS[g.extendIdx];
-  value(next ? `${g.pointItems}/${next}` : String(g.pointItems), vR, rows[3], '#b0c8ff');
-  // なぞって動かす場所の目印（ここでなくても、ボタン以外のどこをなぞっても動かせる）
-  ctx.strokeStyle = 'rgba(214,186,120,0.35)';
-  ctx.lineWidth = 1;
-  ctx.setLineDash([4, 4]);
-  ctx.beginPath();
-  ctx.roundRect ? ctx.roundRect(32, 553, 180, 80, 8) : ctx.rect(32, 553, 180, 80);
-  ctx.stroke();
-  ctx.setLineDash([]);
-  ctx.font = `12px ${FONT_JP}`;
-  ctx.textAlign = 'center';
-  ctx.fillStyle = 'rgba(220,210,255,0.55)';
-  ctx.fillText('なぞって移動', 122, 593);
-  drawTouchButtons(ctx, TOUCH_BUTTONS_TALL);
-  ctx.font = `10px ${FONT_NUM}`;
-  ctx.textAlign = 'right';
-  ctx.fillStyle = 'rgba(220,210,255,0.6)';
-  ctx.fillText(`${Game.fps.toFixed(1)}fps`, 418, 541);
-  if (Sound.muted) ctx.fillText('♪ミュート', 418, 526);
+// 情報欄は、めったに変わらない部分（枠と文様・難易度・項目の名前・ロゴ）を1枚の絵にしておき、数字・星・ボタンだけを毎回描く。
+// 画面の大きさ・映す範囲（横・縦）・難易度・遊び方・タッチの表示・パーティーの有無が変わったときと、字が届いたときに作り直す
+const panelCache = { key: '', canvas: null };
+
+function getPanelCache(g) {
+  const tall = Game.view === VIEW_TALL;
+  const key = [Game.canvas.width, Game.canvas.height, tall, DIFF, g.chokotto ? 'c' : g.practice ? 'p' : '', Input.isTouch, Party.active].join();
+  if (key === panelCache.key) return panelCache.canvas;
+  const c = panelCache.canvas || makeCanvas(1, 1);
+  c.width = Game.canvas.width; // 大きさを入れなおすと中身が消える
+  c.height = Game.canvas.height;
+  const x = c.getContext('2d');
+  Game.applyView(x);
+  (tall ? drawTallPanelBase : drawWidePanelBase)(x, g);
+  panelCache.canvas = c;
+  panelCache.key = key;
+  return c;
 }
 
-function drawSidePanel(ctx, g) {
-  if (Game.view === VIEW_TALL) { drawTallPanel(ctx, g); return; }
+// まとめた絵を貼る。フィールドの上は透明なので重ねず、上・下・左・右の4つに分ける（画素の位置で貼る）
+function blitPanel(ctx, c) {
+  const k = Game.scale, v = Game.view;
+  const x0 = Math.ceil((FIELD_X - v.x) * k) + 2, y0 = Math.ceil((FIELD_Y - v.y) * k) + 2;
+  const x1 = Math.floor((FIELD_X + FIELD_W - v.x) * k) - 2, y1 = Math.floor((FIELD_Y + FIELD_H - v.y) * k) - 2;
+  const part = (x, y, w, h) => ctx.drawImage(c, x, y, w, h, x, y, w, h);
+  ctx.save();
+  ctx.setTransform(1, 0, 0, 1, 0, 0);
+  part(0, 0, c.width, y0);
+  part(0, y1, c.width, c.height - y1);
+  part(0, y0, x0, y1 - y0);
+  part(x1, y0, c.width - x1, y1 - y0);
+  ctx.restore();
+}
+
+// 右の情報欄の、変わらない部分
+function drawWidePanelBase(ctx, g) {
   ctx.drawImage(getFrameCanvas(), 0, 0, SCREEN_W, SCREEN_H);
-  const x0 = 434, vx = 626;
   ctx.textBaseline = 'middle';
 
   // 難易度
@@ -210,43 +183,110 @@ function drawSidePanel(ctx, g) {
     ctx.fillText(g.chokotto ? '― ちょこっとプレイ ―' : '― プラクティス ―', 522, 58);
   }
 
-  const label = (t, y) => {
-    ctx.font = `600 14px ${FONT_JP}`;
-    ctx.textAlign = 'left';
-    strokeText(ctx, t, x0, y, '#e8e0ff', 'rgba(0,0,0,0.8)', 3);
+  ctx.font = `600 14px ${FONT_JP}`;
+  ctx.textAlign = 'left';
+  for (const [t, y] of [['ハイスコア', 88], ['スコア', 112], ['残り人数', 150], ['ボム', 176], ['霊力', 214], ['グレイズ', 238], ['点', 262]]) {
+    strokeText(ctx, t, 434, y, '#e8e0ff', 'rgba(0,0,0,0.8)', 3);
+  }
+
+  if (!Party.active) { // パーティー中は、ロゴの場所に文字が出る
+    if (Input.isTouch) drawLogo(ctx, 528, 318, 22);
+    else drawLogo(ctx, 528, 404, 30);
+  }
+}
+
+// 縦持ちのスマホの情報欄（フィールドの下。左右2列×4行と、ボタン）。中身は横の情報欄と同じで、ロゴだけない
+const TALL_ROWS = [484, 503, 522, 541];
+
+function drawTallPanelBase(ctx, g) {
+  const v = Game.view, xL = 34, xR = 214, vL = 196, rows = TALL_ROWS;
+  ctx.drawImage(getFrameCanvas(), v.x, v.y, v.w, v.h);
+  ctx.textBaseline = 'middle';
+  ctx.font = `italic 700 18px ${FONT_EN}`;
+  ctx.textAlign = 'left';
+  strokeText(ctx, DIFF_NAMES[DIFF], xL, rows[0], DIFF_COLORS[DIFF], 'rgba(0,0,0,0.8)', 3);
+  if (g.practice || g.chokotto) {
+    ctx.font = `10px ${FONT_JP}`;
+    ctx.textAlign = 'right';
+    ctx.fillStyle = '#b8a8e0';
+    ctx.fillText(g.chokotto ? 'ちょこっとプレイ' : 'プラクティス', vL, rows[0]);
+  }
+  ctx.font = `600 12px ${FONT_JP}`;
+  ctx.textAlign = 'left';
+  for (const [t, x, i] of [['残り人数', xL, 1], ['ボム', xL, 2], ['霊力', xL, 3], ['ハイスコア', xR, 0], ['スコア', xR, 1], ['グレイズ', xR, 2], ['点', xR, 3]]) {
+    strokeText(ctx, t, x, rows[i], '#e8e0ff', 'rgba(0,0,0,0.8)', 3);
+  }
+  // なぞって動かす場所の目印（ここでなくても、ボタン以外のどこをなぞっても動かせる）
+  ctx.strokeStyle = 'rgba(214,186,120,0.35)';
+  ctx.lineWidth = 1;
+  ctx.setLineDash([4, 4]);
+  ctx.beginPath();
+  ctx.roundRect ? ctx.roundRect(32, 553, 180, 80, 8) : ctx.rect(32, 553, 180, 80);
+  ctx.stroke();
+  ctx.setLineDash([]);
+  ctx.font = `12px ${FONT_JP}`;
+  ctx.textAlign = 'center';
+  ctx.fillStyle = 'rgba(220,210,255,0.55)';
+  ctx.fillText('なぞって移動', 122, 593);
+}
+
+function drawTallPanel(ctx, g) {
+  const vL = 196, vR = 370, rows = TALL_ROWS;
+  ctx.textBaseline = 'middle';
+  const value = (t, x, y, color = '#ffffff') => {
+    ctx.font = `700 14px ${FONT_NUM}`;
+    strokeDigits(ctx, t, x, y, 9.4, 'right', color, 'rgba(0,0,0,0.75)', 2.5);
   };
+  drawStarIcons(ctx, Math.max(0, g.lives), 97, rows[1], '#ff6fb8', 8, 13.6, 6);
+  drawStarIcons(ctx, g.bombs, 97, rows[2], '#6af09a', 8, 13.6, 6);
+  if (g.power >= 400) {
+    ctx.font = `italic 700 16px ${FONT_EN}`;
+    ctx.textAlign = 'right';
+    ctx.fillStyle = '#ffe070';
+    ctx.fillText('MAX', vL, rows[3]);
+  } else value(`${(g.power / 100).toFixed(2)}/4.00`, vL, rows[3], '#ffb0b0');
+  value(padScore(g.hiScore), vR, rows[0], '#d8d0ff');
+  value(padScore(g.score), vR, rows[1]);
+  value(String(g.graze), vR, rows[2]);
+  const next = EXTEND_POINTS[g.extendIdx];
+  value(next ? `${g.pointItems}/${next}` : String(g.pointItems), vR, rows[3], '#b0c8ff');
+  drawTouchButtons(ctx, TOUCH_BUTTONS_TALL);
+  ctx.font = `10px ${FONT_NUM}`;
+  ctx.textAlign = 'right';
+  ctx.fillStyle = 'rgba(220,210,255,0.6)';
+  ctx.fillText(`${Game.fps.toFixed(1)}fps`, 418, 541);
+  if (Sound.muted) { ctx.font = `9px ${FONT_NUM}`; ctx.fillText('♪ミュート', 418, 526); } // 左のグレイズの数字にかからない大きさ
+}
+
+function drawSidePanel(ctx, g) {
+  blitPanel(ctx, getPanelCache(g));
+  if (Game.view === VIEW_TALL) { drawTallPanel(ctx, g); return; }
+  const vx = 626;
+  ctx.textBaseline = 'middle';
+
   const value = (t, y, color = '#ffffff') => {
     ctx.font = `700 16px ${FONT_NUM}`;
     ctx.textAlign = 'center';
     strokeDigits(ctx, t, vx, y, 10.5, 'right', color, 'rgba(0,0,0,0.75)', 2.5);
   };
 
-  label('ハイスコア', 88); value(padScore(g.hiScore), 88, '#d8d0ff');
-  label('スコア', 112); value(padScore(g.score), 112);
+  value(padScore(g.hiScore), 88, '#d8d0ff');
+  value(padScore(g.score), 112);
 
-  label('残り人数', 150);
   drawStarIcons(ctx, Math.max(0, g.lives), 507, 150, '#ff6fb8');
-  label('ボム', 176);
   drawStarIcons(ctx, g.bombs, 507, 176, '#6af09a');
 
-  label('霊力', 214);
   if (g.power >= 400) {
     ctx.font = `italic 700 18px ${FONT_EN}`;
     ctx.textAlign = 'right';
     ctx.fillStyle = '#ffe070';
     ctx.fillText('MAX', vx, 214);
   } else value(`${(g.power / 100).toFixed(2)}/4.00`, 214, '#ffb0b0');
-  label('グレイズ', 238); value(String(g.graze), 238);
-  label('点', 262);
+  value(String(g.graze), 238);
   const next = EXTEND_POINTS[g.extendIdx];
   value(next ? `${g.pointItems}/${next}` : String(g.pointItems), 262, '#b0c8ff');
 
-  if (Input.isTouch) {
-    if (!Party.active) drawLogo(ctx, 528, 318, 22);
-    drawTouchButtons(ctx, TOUCH_BUTTONS);
-  } else if (!Party.active) {
-    drawLogo(ctx, 528, 404, 30);
-  }
+  if (Input.isTouch) drawTouchButtons(ctx, TOUCH_BUTTONS);
 
   ctx.font = `11px ${FONT_NUM}`;
   ctx.textAlign = 'right';

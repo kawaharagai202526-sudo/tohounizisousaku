@@ -19,6 +19,13 @@ const Game = {
   fade: 0,
   scale: 1,
   view: VIEW_WIDE,
+  needDraw: true, // 画面の大きさや場面が変わった（進めていない回でも描く）
+
+  // 画面が揺れているあいだは、描くたびに位置が変わる
+  get shaking() {
+    const s = this.scene;
+    return s instanceof GameScene && (s.shake > 0 || !!(s.bg && s.bg.rumble > 0));
+  },
 
   setScene(s) {
     if (this.scene && this.scene.exit) this.scene.exit();
@@ -27,6 +34,7 @@ const Game = {
     // 一時停止で小さくした BGM は、画面が変わったら戻す
     if (Sound.duck !== 1) { Sound.duck = 1; Sound.applyVolume(); }
     this.fade = 1;
+    this.needDraw = true;
     if (s.enter) s.enter();
   },
 
@@ -56,6 +64,7 @@ const Game = {
       ctx.fillStyle = `rgba(0,0,0,${this.fade})`;
       ctx.fillRect(this.view.x, this.view.y, this.view.w, this.view.h);
     }
+    this.needDraw = false;
   },
 
   // 論理座標で描けるようにする（映す範囲の左上がキャンバスの左上に来る）
@@ -85,6 +94,7 @@ const Game = {
     this.canvas.width = Math.round(v.w * k);
     this.canvas.height = Math.round(v.h * k);
     this.scale = this.canvas.width / v.w;
+    this.needDraw = true; // キャンバスの大きさを変えると中身が消える
   },
 };
 
@@ -106,7 +116,7 @@ function bootGame() {
   window.addEventListener('resize', () => Game.resize());
   Input.init(canvas);
   // ウェブフォントが届く前に描いた絵（アイテムの「P」「点」、干支の弾など）は代わりの字形のままなので、届いたら作り直す
-  if (document.fonts && document.fonts.addEventListener) document.fonts.addEventListener('loadingdone', () => spriteCache.clear());
+  if (document.fonts && document.fonts.addEventListener) document.fonts.addEventListener('loadingdone', () => { spriteCache.clear(); panelCache.key = ''; });
   document.addEventListener('visibilitychange', () => {
     if (document.hidden && Game.scene instanceof GameScene && !Game.scene.paused && !Game.scene.continueMenu) Game.scene.openPause();
   });
@@ -158,7 +168,8 @@ function bootGame() {
         n++;
       }
       if (acc < -STEP) acc = 0;
-      Game.draw();
+      // 60Hz より速い画面では、進めていない回は描き直さない（同じ絵になるため）。大きさや場面が変わった直後と、揺れているあいだは描く
+      if (n > 0 || Game.needDraw || Game.shaking) Game.draw();
       Sound.schedule();
     } catch (e) {
       // 1回の例外でループ全体が止まらないようにする
