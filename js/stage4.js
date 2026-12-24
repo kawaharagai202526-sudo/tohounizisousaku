@@ -508,6 +508,42 @@ function splitterFairy(x) {
   });
 }
 
+// ふすまの開け閉て（2.26.0。4面だけの編隊）：左右から手がふすま（弾の列）を引いてきて、すき間を残して止まり、そのまま落とす。
+// 引いている手を倒すと、その側のふすまは消える
+function* fusumaGates(count = 4) {
+  let c = FIELD_W / 2;
+  for (let k = 0; k < count; k++) {
+    const gap = dv(136, 116, 98, 84), y = 66, STEP = 19;
+    // 前のすき間から、間に合うところへ動かす
+    c = clamp(c + randSign() * rand(70, 130), 70, FIELD_W - 70);
+    for (const side of [-1, 1]) {
+      const edge = c + side * gap / 2, len = side < 0 ? edge : FIELD_W - edge, shift = side * (len + 30);
+      const e = spawnEnemy({
+        x: edge + shift, y, hp: 44, color: 'blue', keep: true, score: 2500, drops: k % 2 ? { power: 1, point: 1 } : { point: 2 },
+        script: function* (h) {
+          yield* h.moveTo(edge, y, 58, Ease.outCubic);
+          yield 34;
+          h.keep = false;
+          h.setMove(0, -Math.PI / 2, 0.06);
+        },
+      });
+      for (let i = 0; i < Math.ceil(len / STEP) + 1; i++) {
+        const x = edge + side * (16 + i * STEP);
+        fire({
+          x: x + shift, y, angle: Math.PI / 2, speed: 0, delay: 1, margin: 460, type: 'amulet', color: 'cyan', silent: i > 0,
+          script: function* (bl) {
+            for (let f = 1; f <= 58; f++) { if (!e.alive) break; bl.x = lerp(x + shift, x, Ease.outCubic(f / 58)); yield; }
+            for (let f = 0; f < 26 && e.alive; f++) yield;
+            if (!e.alive) { Fx.spark(bl.x, bl.y, '#dff2ff', 2, 1.4, 14, 1); bl.alive = false; return; }
+            bl.margin = 40;
+            bl.speed = dv(1.5, 1.75, 2.1, 2.4);
+          },
+        });
+      }
+    }
+    yield dv(118, 106, 94, 84);
+  }
+}
 
 STAGES.push({
   name: '借りものの間',
@@ -550,6 +586,8 @@ STAGES.push({
     fairyLine(7, 60);
     yield 320;
     yield* waitClear(300);
+    yield* fusumaGates(5);
+    yield* waitClear(200);
 
     // 中ボス：？？？（赤いパーカーの子。名前は出さない）
     const mid = g.spawnStageBoss('midboss4', { x: FIELD_W / 2, y: -50 });

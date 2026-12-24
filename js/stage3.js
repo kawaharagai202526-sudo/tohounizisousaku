@@ -304,6 +304,41 @@ function* swirlWave(side, n) {
   }
 }
 
+// 席の入れ替わり（2.26.0。3面だけの編隊）：6つの席に5人が並び、1人ずつ空いた席へ飛び移る。
+// 座っている者は、いっせいに真下へ表札を落とす。空いている席の下が、いつも安全な通り道になる
+function* seatSwap(beats = 8) {
+  const seats = 6, y = 74, seatX = i => ((i + 0.5) * FIELD_W) / seats;
+  let empty = rng.next() < 0.5 ? 1 : 4;
+  const hands = [];
+  for (let i = 0; i < seats; i++) {
+    if (i === empty) continue;
+    const e = spawnEnemy({ x: seatX(i), y: -20 - i * 5, hp: 84, color: 'purple', score: 2500, drops: i % 2 ? { power: 1, point: 1 } : { point: 2 }, script: function* (h) { yield* h.moveTo(seatX(i), y, 46); } });
+    e.seat = i;
+    hands.push(e);
+  }
+  yield 60;
+  for (let b = 0; b < beats; b++) {
+    const left = hands.filter(e => e.alive);
+    if (!left.length) return;
+    // 空いた席の、いちばん近い者が飛び移る（同じくらいなら、どちらか）
+    const near = Math.min(...left.map(e => Math.abs(e.seat - empty)));
+    const e = pick(left.filter(h => Math.abs(h.seat - empty) === near));
+    const from = e.seat, to = empty;
+    e.seat = to; empty = from;
+    e.tasks.add((function* () {
+      for (let f = 1; f <= 26; f++) { const k = Ease.inOutQuad(f / 26); e.x = lerp(seatX(from), seatX(to), k); e.y = y - Math.sin(k * Math.PI) * 26; yield; }
+    })());
+    yield 30;
+    for (let n = 0; n < dv(2, 3, 4, 5); n++) {
+      for (const h of hands) if (h.alive) fire({ x: h.x, y: h.y + 12, angle: Math.PI / 2, speed: dv(2.1, 2.3, 2.6, 2.9), type: 'amulet', color: 'purple', silent: h !== e });
+      yield 7;
+    }
+    if (DIFF >= 2 && e.alive) fireFan({ x: e.x, y: e.y, n: dv(1, 1, 1, 3), spread: 0.5, angle: e.aim(), speed: 2.4, type: 'rice', color: 'orange' });
+    yield dv(26, 20, 14, 10);
+  }
+  for (const e of hands) if (e.alive) e.setMove(0, -Math.PI / 2, 0.06);
+}
+
 STAGES.push({
   name: '上がり込みの裏通り',
   nameEn: 'Backstreets of the Uninvited Guest',
@@ -331,6 +366,8 @@ STAGES.push({
     g.tasks.add(tileShower(360, dv(24, 36, 54, 74), ['blue', 'purple', 'white'], true));
     yield* zigzag(14, 'yellow', 'orange', 'rice');
     yield* waitClear(300);
+    yield* seatSwap(8);
+    yield* waitClear(200);
 
     // 中ボス：？？？（正体を隠した滑沢。会話のあと、逃げていく）
     const mid = g.spawnStageBoss('namesawaMask', { x: FIELD_W / 2, y: -50 });

@@ -2571,6 +2571,36 @@ test('2.26.0：1・2・3・5面の背景は、面ごとに色みがちがう（�
   assert(r.every((h, i) => r.every((k, j) => i === j || far(h, k) >= 30)), `背景の色相（1・2・3・5面）: ${r.join('・')}`);
 });
 
+test('2.26.0：3〜5面の前半に、その面だけの編隊がある（通り道がある・倒せば止まる・道中が前より長い）', async ({ page }) => {
+  const r = await page.evaluate(() => {
+    const out = {};
+    const set = (st, diff, gen) => { Game.setScene(new GameScene({ difficulty: diff, character: 'reimu', stage: st, practice: true, seed: 5 })); G.cheat = true; G.tasks.clear(); T.step(5); G.tasks.add(gen()); };
+    // 3面：空いている席の列には、表札が落ちない（出た瞬間に、空いた席の下に弾がない）
+    for (const diff of [0, 3]) {
+      set(2, diff, () => seatSwap(8)); let free = true, shots = 0, max = 0;
+      for (let f = 0; f < 900; f++) { T.step(1, 90); const xs = new Set(G.bullets.list.filter(b => b.alive && b.type === 'amulet' && b.y < 110).map(b => Math.round(b.x))); max = Math.max(max, xs.size); if (xs.size) shots++; if (xs.size > 5) free = false; }
+      out['seat' + diff] = [free, shots > 20, G.enemies.length].join();
+    }
+    // 4面：落ちるふすまには、自機が通れるすき間がある。引く手を倒すと、その側は消える
+    for (const diff of [0, 3]) {
+      set(3, diff, () => fusumaGates(1)); T.step(125, 60);
+      const xs = G.bullets.list.filter(b => b.alive && b.x > -20 && b.x < FIELD_W + 20).map(b => b.x).concat([-10, FIELD_W + 10]).sort((a, b) => a - b);
+      let gap = 0; for (let i = 1; i < xs.length; i++) gap = Math.max(gap, xs[i] - xs[i - 1]);
+      out['gap' + diff] = Math.round(gap);
+    }
+    set(3, 1, () => fusumaGates(1)); T.step(40, 40); const all = G.bullets.list.filter(b => b.alive).length;
+    G.enemies[0].alive = false; T.step(10, 10); out.half = G.bullets.list.filter(b => b.alive).length < all && G.bullets.list.some(b => b.alive);
+    // 5面：子分が梁を走り、走りぬけたあとに3本の梁が落ちる
+    set(4, 1, yanariMarch); let kobun = 0, beams = new Set();
+    for (let f = 0; f < 620; f++) { T.step(1, 90); kobun = Math.max(kobun, G.enemies.filter(e => e.kind === 'kobun').length); for (const l of G.lasers) if (l.dur > 0 && l.on) beams.add(l.y); }
+    out.march = [kobun >= 15, beams.size].join();
+    return out;
+  });
+  assert(r.seat0 === 'true,true,0' && r.seat3 === 'true,true,0', `席の入れ替わり: ${JSON.stringify(r)}`);
+  assert(r.gap0 >= 130 && r.gap3 >= 80 && r.half, `ふすま: ${JSON.stringify(r)}`);
+  assert(r.march === 'true,3', `子分の行列: ${JSON.stringify(r)}`);
+});
+
 test('1ファイル版が最新', async () => {
   const { build, out } = require('./build-single.js');
   assert(fs.existsSync(out) && fs.readFileSync(out, 'utf8') === build(), 'dist/zashiki.html が古い。node tools/build-single.js を実行してください');

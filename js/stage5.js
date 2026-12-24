@@ -323,6 +323,44 @@ function fallingBeam(y, fromLeft = true) {
   return fireLaser({ x: fromLeft ? -10 : FIELD_W + 10, y, angle: fromLeft ? 0 : Math.PI, length: FIELD_W + 20, width: 18, warn: 60, dur: 26, color: 'orange', sound: 'laserHand' });
 }
 
+// 梁の上を走る、家鳴の子分 1 匹（i は列の何匹目か）
+function marchKobun(y, dir, i) {
+  spawnEnemy({
+    x: dir > 0 ? -12 : FIELD_W + 12, y, kind: 'kobun', color: i % 3 === 0 ? 'red' : 'purple', hp: 9, r: 10, score: 1200, drops: i % 2 ? { point: 1 } : { power: 1 },
+    speed: 1.75, angle: dir > 0 ? 0 : Math.PI,
+    script: function* (e) {
+      yield 14 + (i % 3) * 12;
+      for (;;) {
+        if (e.onScreen) fire({ x: e.x, y: e.y + 10, angle: Math.PI / 2, speed: 0.7, accel: 0.03, maxSpeed: dv(1.7, 1.9, 2.3, 2.6), type: 'rubble', color: 'brown' });
+        yield dv(96, 72, 52, 40);
+      }
+    },
+  });
+}
+
+// 梁を渡る子分の行列（2.26.0。5面だけの編隊）：3本の梁の上を、家鳴の子分が互いちがいに走りぬけ、木くずを落とす。
+// 走りぬけた梁から順に崩れる（落ちてくる梁と同じ、横いっぱいの予告線のあと）
+function* yanariMarch() {
+  const rows = [82, 132, 182];
+  const dirOf = r => (r % 2 ? -1 : 1);
+  rows.forEach((y, r) => {
+    const dir = dirOf(r);
+    fireLaser({ x: dir > 0 ? 0 : FIELD_W, y: y + 13, angle: dir > 0 ? 0 : Math.PI, length: FIELD_W, width: 2, warn: 340 + r * 40, dur: 0, color: 'orange', silent: true }); // 走る梁の線
+  });
+  // 梁ごとに 40 フレームずつ遅れて走り出し、22 フレームおきに 9 匹。
+  // 別の台本にせず、この台本の中で出す（ちょこっとプレイで飛ばすときに子分も一緒に飛ぶように。別にすると、中ボス戦のあいだに出てくる）
+  for (let f = 0; f < 420; f++) {
+    rows.forEach((y, r) => {
+      const k = f - 41 - r * 40;
+      if (k >= 0 && k % 22 === 0 && k / 22 < 9) marchKobun(y, dirOf(r), k / 22);
+    });
+    yield;
+  }
+  for (const y of rows) { fallingBeam(y + 13, y !== 132); yield 34; }
+  if (DIFF >= 2) fallingBeam(rand(300, 390), true);
+  yield 60;
+}
+
 STAGES.push({
   name: '崩れゆく座敷',
   nameEn: 'The Crumbling Mansion',
@@ -360,6 +398,8 @@ STAGES.push({
     [100, 284].forEach(x => handEnemy(x, { stopY: 120 }));
     yield 200;
     yield* waitClear(300);
+    yield* yanariMarch();
+    yield* waitClear(200);
 
     // 中ボス：家鳴 鳴音（名前は出さない。少し戦って奥へ逃げる）
     const mid = g.spawnStageBoss('yanariMid', { x: FIELD_W / 2, y: -50 });
