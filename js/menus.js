@@ -14,7 +14,7 @@ function drawMenuList(ctx, items, sel, x, y, gap, o = {}) {
     ctx.font = `${on ? 700 : 500} ${o.size || 19}px ${FONT_JP}`;
     ctx.textAlign = o.align || 'left';
     const px = x + (on ? (o.shift ?? 10) : 0);
-    const col = disabled ? (on ? '#8c86ac' : '#5a5478') : on ? '#fff3c8' : '#a8a0cc';
+    const col = disabled ? (on ? '#a49ec4' : '#7a749c') : on ? '#fff3c8' : '#e2dcff';
     if (on) {
       ctx.save();
       ctx.shadowColor = disabled ? 'rgba(0,0,0,0)' : 'rgba(255,220,140,0.9)';
@@ -30,7 +30,7 @@ function drawMenuList(ctx, items, sel, x, y, gap, o = {}) {
       ctx.fill();
       ctx.restore();
     } else {
-      strokeText(ctx, label, px, y + i * gap, col, 'rgba(20,10,40,0.9)', 3, o.maxW);
+      strokeText(ctx, label, px, y + i * gap, col, 'rgba(18,10,44,0.92)', 4, o.maxW);
     }
     const w = o.hitW || 220;
     rects.push({ x: o.align === 'center' ? x - w / 2 : x - 20, y: y + i * gap - gap / 2, w, h: gap });
@@ -152,6 +152,11 @@ class TitleScene {
     ctx.font = `italic 600 24px ${FONT_EN}`;
     strokeText(ctx, GAME_INFO.subtitle, 420, 184, '#ecd9a0', 'rgba(30,20,50,0.8)', 4);
     ctx.restore();
+    // 項目の後ろをやわらかく暗くして、屋敷や家並みの上でも読めるようにする
+    const mg = ctx.createLinearGradient(400, 0, 640, 0);
+    mg.addColorStop(0, 'rgba(14,10,40,0)'); mg.addColorStop(0.25, 'rgba(14,10,40,0.5)'); mg.addColorStop(1, 'rgba(14,10,40,0.62)');
+    ctx.fillStyle = mg;
+    ctx.fillRect(400, 204, 240, 226);
     this.rects = drawMenuList(ctx, this.items, this.sel, 440, 222, 27); // 8 項目（2.22.0 で1つ増えたので、すこし詰めた。前は 232 から 30 おき）
     ctx.globalAlpha = 1;
     ctx.textAlign = 'left';
@@ -232,9 +237,9 @@ class DifficultyScene {
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
       ctx.font = `italic 700 ${on ? 34 : 28}px ${FONT_EN}`;
-      strokeText(ctx, DIFF_NAMES[i], SCREEN_W / 2, y + 30, on ? DIFF_COLORS[i] : '#8a84a8', 'rgba(0,0,0,0.8)', 3);
+      strokeText(ctx, DIFF_NAMES[i], SCREEN_W / 2, y + 30, on ? DIFF_COLORS[i] : '#b4acd6', 'rgba(0,0,0,0.8)', 3);
       ctx.font = `13px ${FONT_JP}`;
-      ctx.fillStyle = on ? '#f0eaff' : '#8a84a8';
+      ctx.fillStyle = on ? '#f0eaff' : '#aaa2cc';
       ctx.fillText(DIFF_DESC[i], SCREEN_W / 2, y + 58);
     }
     drawBackButton(ctx);
@@ -309,18 +314,18 @@ class CharacterScene {
       ctx.fillStyle = '#d0c8f0';
       ctx.fillText(CHARA_INFO[id].title, tx, y + 36);
       ctx.font = `800 22px ${FONT_JP}`;
-      strokeText(ctx, CHARA_INFO[id].name, tx, y + 62, on ? pt.color : '#b0a8d0', 'rgba(0,0,0,0.8)', 3);
+      strokeText(ctx, CHARA_INFO[id].name, tx, y + 62, on ? pt.color : '#b4acd6', 'rgba(0,0,0,0.8)', 3);
       ctx.font = `12px ${FONT_JP}`;
-      ctx.fillStyle = on ? '#f0eaff' : '#9890b8';
+      ctx.fillStyle = on ? '#f0eaff' : '#aaa2cc';
       wrapText(ctx, pt.desc, 140).forEach((ln, k) => ctx.fillText(ln, tx, y + 96 + k * 18));
       ctx.font = `12px ${FONT_JP}`;
-      ctx.fillStyle = on ? '#ffe8b0' : '#8a84a8';
+      ctx.fillStyle = on ? '#ffe8b0' : '#b4acd6';
       ctx.fillText('ショット', x + 20, y + 262);
-      ctx.fillStyle = on ? '#f0eaff' : '#9890b8';
+      ctx.fillStyle = on ? '#f0eaff' : '#aaa2cc';
       pt.shotDesc.forEach((s, k) => ctx.fillText(s, x + 30, y + 282 + k * 18));
-      ctx.fillStyle = on ? '#ffe8b0' : '#8a84a8';
+      ctx.fillStyle = on ? '#ffe8b0' : '#b4acd6';
       ctx.fillText('ボム', x + 20, y + 326);
-      ctx.fillStyle = on ? '#f0eaff' : '#9890b8';
+      ctx.fillStyle = on ? '#f0eaff' : '#aaa2cc';
       ctx.fillText(pt.bombName, x + 30, y + 344);
     });
     ctx.textAlign = 'center';
@@ -369,12 +374,11 @@ class StageSelectScene {
     this.rects = drawMenuList(ctx, items, this.sel, 200, 116, 42, { size: 21, hitW: 340 });
     const st = STAGES[this.sel];
     ctx.textAlign = 'center';
+    // 下の家並みと重なるので、暗い縁取りを付ける
     ctx.font = `italic 600 16px ${FONT_EN}`;
-    ctx.fillStyle = '#d8c89a';
-    ctx.fillText(st ? st.nameEn : 'Coming soon', SCREEN_W / 2, 384);
+    strokeText(ctx, st ? st.nameEn : 'Coming soon', SCREEN_W / 2, 384, '#d8c89a', 'rgba(18,10,44,0.9)', 3);
     ctx.font = `12px ${FONT_JP}`;
-    ctx.fillStyle = '#c8c0e8';
-    ctx.fillText(st ? `開始時の霊力：${(PRACTICE_POWER[this.sel] / 100).toFixed(2)}` : 'この面はまだ遊べません', SCREEN_W / 2, 410);
+    strokeText(ctx, st ? `開始時の霊力：${(PRACTICE_POWER[this.sel] / 100).toFixed(2)}` : 'この面はまだ遊べません', SCREEN_W / 2, 410, '#c8c0e8', 'rgba(18,10,44,0.9)', 3);
     drawBackButton(ctx);
   }
 }
@@ -653,8 +657,8 @@ class OptionScene {
     ctx.textAlign = 'center';
     vals.forEach((v, i) => {
       const on = i === this.sel;
-      ctx.font = i === 3 ? `700 17px ${FONT_JP}` : `700 20px ${FONT_EN}`;
-      strokeText(ctx, `◀  ${v}  ▶`, 460, 140 + i * 54, on ? '#fff3c8' : '#a8a0cc', 'rgba(0,0,0,0.8)', 3);
+      ctx.font = `700 17px ${FONT_NUM}`;
+      strokeText(ctx, `◀  ${v}  ▶`, 460, 140 + i * 54, on ? '#fff3c8' : '#d6cef4', 'rgba(0,0,0,0.8)', 3);
     });
     ctx.font = `12px ${FONT_JP}`;
     ctx.fillStyle = 'rgba(220,210,255,0.8)';

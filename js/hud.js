@@ -63,12 +63,20 @@ function drawDigits(ctx, str, x, y, cw, align = 'left') {
   }
 }
 
+// 数字を等幅で、縁取りつきで描く
+function strokeDigits(ctx, str, x, y, cw, align, fill, stroke, lw) {
+  const total = str.length * cw;
+  let sx = align === 'right' ? x - total : align === 'center' ? x - total / 2 : x;
+  ctx.textAlign = 'center';
+  for (const ch of str) { strokeText(ctx, ch, sx + cw / 2, y, fill, stroke, lw); sx += cw; }
+}
+
 function drawStarIcons(ctx, n, x, y, color, max = 8) {
   const shown = Math.min(n, max);
   for (let i = 0; i < max; i++) {
     ctx.fillStyle = i < shown ? color : 'rgba(255,255,255,0.08)';
     ctx.save();
-    ctx.translate(x + i * 17, y);
+    ctx.translate(x + i * 16, y);
     starPath(ctx, 7, 3);
     ctx.fill();
     if (i < shown) {
@@ -120,18 +128,18 @@ function drawSidePanel(ctx, g) {
     strokeText(ctx, t, x0, y, '#e8e0ff', 'rgba(0,0,0,0.8)', 3);
   };
   const value = (t, y, color = '#ffffff') => {
-    ctx.font = `700 18px ${FONT_EN}`;
-    ctx.fillStyle = color;
-    drawDigits(ctx, t, vx, y, 10.5, 'right');
+    ctx.font = `700 16px ${FONT_NUM}`;
+    ctx.textAlign = 'center';
+    strokeDigits(ctx, t, vx, y, 10.5, 'right', color, 'rgba(0,0,0,0.75)', 2.5);
   };
 
   label('ハイスコア', 88); value(padScore(g.hiScore), 88, '#d8d0ff');
   label('スコア', 112); value(padScore(g.score), 112);
 
   label('残り人数', 150);
-  drawStarIcons(ctx, Math.max(0, g.lives), 500, 150, '#ff6fb8');
+  drawStarIcons(ctx, Math.max(0, g.lives), 507, 150, '#ff6fb8');
   label('ボム', 176);
-  drawStarIcons(ctx, g.bombs, 500, 176, '#6af09a');
+  drawStarIcons(ctx, g.bombs, 507, 176, '#6af09a');
 
   label('霊力', 214);
   if (g.power >= 400) {
@@ -164,7 +172,7 @@ function drawSidePanel(ctx, g) {
     drawLogo(ctx, 528, 404, 30);
   }
 
-  ctx.font = `12px ${FONT_EN}`;
+  ctx.font = `11px ${FONT_NUM}`;
   ctx.textAlign = 'right';
   ctx.fillStyle = 'rgba(220,210,255,0.6)';
   ctx.fillText(`${Game.fps.toFixed(1)}fps`, 634, 470);
@@ -203,15 +211,24 @@ function drawBossHud(ctx, g) {
     const grad = ctx.createLinearGradient(6, 0, 6 + w, 0);
     grad.addColorStop(0, '#ff8a8a');
     grad.addColorStop(1, '#ffffff');
+    // 減ったぶんは、赤く残ってから追いつく。攻撃のはじめは 0 から満タンまで伸びる
+    const kk = Math.min(k, (b.phaseFrame ?? 99) / 30);
+    if (b.hpShow === undefined || b.hpShow < kk) b.hpShow = kk;
+    else b.hpShow += (kk - b.hpShow) * 0.05;
+    ctx.fillStyle = 'rgba(255,60,70,0.75)';
+    ctx.fillRect(6, 20, w * b.hpShow, 4);
     ctx.fillStyle = grad;
-    ctx.fillRect(6, 20, w * k, 4);
+    ctx.fillRect(6, 20, w * kk, 4);
+    ctx.strokeStyle = 'rgba(255,255,255,0.35)';
+    ctx.lineWidth = 1;
+    ctx.strokeRect(5.5, 19.5, w + 1, 5);
   }
   // 残り時間
   if (ph) {
     const sec = Math.max(0, Math.ceil(b.timer / 60));
-    ctx.font = `700 22px ${FONT_EN}`;
+    ctx.font = `700 20px ${FONT_NUM}`;
     ctx.textAlign = 'right';
-    strokeText(ctx, String(sec).padStart(2, '0'), FIELD_W - 6, 18, sec <= 5 ? '#ff7070' : sec <= 10 ? '#ffd0a0' : '#ffffff', 'rgba(0,0,0,0.9)', 3);
+    strokeText(ctx, String(sec).padStart(2, '0'), FIELD_W - 6, 16, sec <= 5 ? '#ff7070' : sec <= 10 ? '#ffd0a0' : '#ffffff', 'rgba(0,0,0,0.9)', 3);
   }
   // 敵の位置（隠れ鬼で隠れているあいだは出さない）
   if (b.disguise) return;
@@ -235,8 +252,10 @@ function drawSpellName(ctx, g) {
   const x = FIELD_W - 8;
   // ボスや自機が重なっている時は薄くする
   const b = g.boss, p = g.player;
-  const covered = t >= 1 && ((b && b.y < 118 && b.x > x - w - 70) || (p.y < 90 && p.x > x - w - 50));
-  ctx.globalAlpha = Math.min(1, f / 15) * (covered ? 0.4 : 1);
+  const covered = t >= 1 && ((b && b.y < 96 && b.x > x - w - 40) || (p.y < 90 && p.x > x - w - 50));
+  sp.cover = (sp.cover || 0) + ((covered ? 1 : 0) - (sp.cover || 0)) * 0.12;
+  const fade = Math.min(1, f / 15), ta = fade * (1 - 0.45 * sp.cover);
+  ctx.globalAlpha = fade * (1 - 0.75 * sp.cover);
   const grad = ctx.createLinearGradient(x - w - 40, 0, x, 0);
   grad.addColorStop(0, 'rgba(40,20,80,0)');
   grad.addColorStop(0.3, 'rgba(40,20,80,0.75)');
@@ -245,11 +264,12 @@ function drawSpellName(ctx, g) {
   ctx.fillRect(x - w - 40, y - 11, w + 46, 22);
   ctx.fillStyle = 'rgba(255,230,160,0.8)';
   ctx.fillRect(x - w - 20, y + 10, w + 26, 1);
+  ctx.globalAlpha = ta;
   ctx.textAlign = 'right';
   ctx.textBaseline = 'middle';
   strokeText(ctx, sp.name, x, y, '#ffffff', 'rgba(60,0,60,0.9)', 3);
   if (t >= 1) {
-    ctx.font = `600 11px ${FONT_EN}`;
+    ctx.font = `600 10px ${FONT_NUM}`;
     const bonus = g.spellFailed ? 'Failed' : padScore(g.spellBonus, 8);
     const hist = `History ${sp.history.got}/${sp.history.tried}`;
     strokeText(ctx, `Bonus ${bonus}   ${hist}`, x, y + 20, g.spellFailed ? '#a0a0b8' : '#ffe8b0', 'rgba(0,0,0,0.9)', 2.5);
@@ -356,12 +376,12 @@ function drawMessages(ctx, g) {
   g.messages.forEach((m, i) => {
     const a = m.frame < 10 ? m.frame / 10 : m.frame > m.life - 20 ? (m.life - m.frame) / 20 : 1;
     ctx.globalAlpha = Math.max(0, a);
-    const y = 120 + i * 44;
-    ctx.font = `italic 700 20px ${FONT_EN}`;
+    const y = 162 + i * 46;
+    ctx.font = `italic 700 24px ${FONT_EN}`;
     strokeText(ctx, m.text, FIELD_W / 2, y, m.color, 'rgba(0,0,0,0.85)', 4);
     if (m.sub) {
-      ctx.font = `700 16px ${FONT_EN}`;
-      strokeText(ctx, m.sub, FIELD_W / 2, y + 20, '#ffffff', 'rgba(0,0,0,0.85)', 3);
+      ctx.font = `700 15px ${FONT_NUM}`;
+      strokeText(ctx, m.sub, FIELD_W / 2, y + 22, '#ffffff', 'rgba(0,0,0,0.85)', 3);
     }
   });
   ctx.globalAlpha = 1;
@@ -397,7 +417,7 @@ function drawMessages(ctx, g) {
     strokeText(ctx, 'Stage Clear!!', FIELD_W / 2, 182, '#ffe080', 'rgba(0,0,0,0.9)', 4);
     ctx.font = `600 14px ${FONT_JP}`;
     strokeText(ctx, 'クリアボーナス', FIELD_W / 2, 214, '#e0d8ff', 'rgba(0,0,0,0.9)', 3);
-    ctx.font = `700 20px ${FONT_EN}`;
+    ctx.font = `700 18px ${FONT_NUM}`;
     ctx.fillStyle = '#fff';
     drawDigits(ctx, padScore(g.clearInfo.bonus), FIELD_W / 2, 238, 12, 'center');
     ctx.globalAlpha = 1;

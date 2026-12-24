@@ -13,8 +13,12 @@ class MenuBG {
     this.t = 0;
     const r = new RNG(20251022); // 見た目が毎回同じになるようにシードを固定する
     this.clouds = [];
+    // 雲は別の乱数で作る（雲の描き方を変えても、屋敷や家並みの形が変わらないように）。前の雲が使っていた 217 回ぶんは空送りする
+    const rc = new RNG(7);
+    for (let i = 0; i < 217; i++) r.next();
     for (let i = 0; i < 7; i++) {
-      this.clouds.push({ img: MenuBG.makeCloud(r, 90 + r.next() * 110), x: r.next() * (SCREEN_W + 200) - 100, y: 20 + r.next() * 190, v: 0.06 + r.next() * 0.14 });
+      const w = 90 + ((i * 0.37 + 0.15) % 1) * 120;
+      this.clouds.push({ img: MenuBG.makeCloud(rc, w), w, x: (i / 7) * (SCREEN_W + 200) - 100 + rc.next() * 60, y: 14 + ((i * 0.61) % 1) * 190, v: 0.05 + (w / 210) * 0.12 });
     }
     this.birds = [];
     this.far = MenuBG.makeFar(r);
@@ -24,20 +28,34 @@ class MenuBG {
 
   // もくもくとした雲（下側だけ少し青くかげらせる）
   static makeCloud(r, w) {
-    const h = w * 0.5;
-    const c = makeCanvas(Math.ceil(w), Math.ceil(h));
+    const h = w * 0.62;
+    const c = makeCanvas(Math.ceil(w * 2), Math.ceil(h * 2)); // 2倍の細かさで描く
     const x = c.getContext('2d');
-    const puffs = [];
-    for (let i = 0; i < 9; i++) {
-      const px = w * (0.15 + 0.7 * (i / 8)) + (r.next() - 0.5) * w * 0.08;
-      const pr = w * (0.1 + r.next() * 0.1) * (1 - Math.abs(i / 8 - 0.5) * 0.9);
-      puffs.push([px, h * 0.68 - pr * (0.4 + r.next() * 0.6), pr]);
+    x.scale(2, 2);
+    const base = h * 0.8, puffs = [];
+    // まん中ほど大きいこぶを並べ、上にも小さなこぶを足す。こぶの上端がキャンバスからはみ出さないようにする
+    for (let i = 0; i < 11; i++) {
+      const u = i / 10, mid = 1 - Math.abs(u - 0.5) * 1.5;
+      const pr = w * (0.075 + 0.075 * mid + r.next() * 0.03);
+      const px = w * (0.14 + 0.72 * u) + (r.next() - 0.5) * w * 0.05;
+      const py = Math.max(pr + 2, base - pr * (0.35 + r.next() * 0.35) - h * 0.26 * Math.max(0, mid) * r.next());
+      puffs.push([px, py, pr]);
     }
-    x.fillStyle = 'rgba(180,205,235,0.9)';
-    for (const [px, py, pr] of puffs) { x.beginPath(); x.arc(px, py + pr * 0.25, pr, 0, TAU); x.fill(); }
-    x.fillStyle = '#ffffff';
-    for (const [px, py, pr] of puffs) { x.beginPath(); x.arc(px, py, pr * 0.92, 0, TAU); x.fill(); }
-    x.fillRect(w * 0.15, h * 0.6, w * 0.7, h * 0.08);
+    // 底のすき間をうめる、同じ高さのこぶ
+    for (let i = 0; i < 7; i++) puffs.unshift([w * (0.17 + 0.66 * (i / 6)), base - w * 0.035, w * 0.085]);
+    x.save();
+    // 底は平ら（ほんの少し丸い）
+    x.beginPath(); x.rect(0, 0, w, base + h * 0.06); x.clip();
+    const lay = (dy, k, style) => { x.fillStyle = style; for (const [px, py, pr] of puffs) { x.beginPath(); x.arc(px, py + pr * dy, pr * k, 0, TAU); x.fill(); } };
+    lay(0.16, 1, '#b4cbe6');       // かげ
+    lay(0, 0.97, '#e6effa');       // 中間
+    lay(-0.1, 0.86, '#ffffff');    // 日の当たるところ
+    x.restore();
+    // 底のほうを、うっすら青くとかす
+    x.globalCompositeOperation = 'source-atop';
+    const g = x.createLinearGradient(0, h * 0.35, 0, h * 0.88);
+    g.addColorStop(0, 'rgba(150,182,220,0)'); g.addColorStop(1, 'rgba(150,182,220,0.7)');
+    x.fillStyle = g; x.fillRect(0, 0, w, h);
     return c;
   }
 
@@ -205,7 +223,7 @@ class MenuBG {
     this.t++;
     for (const cl of this.clouds) {
       cl.x += cl.v;
-      if (cl.x > SCREEN_W + 20) cl.x = -cl.img.width - 20;
+      if (cl.x > SCREEN_W + 20) cl.x = -cl.w - 20;
     }
     // ときどき鳥（からす）が横切る
     if (Math.random() < 1 / 260) {
@@ -234,7 +252,7 @@ class MenuBG {
     ctx.fillStyle = sg;
     ctx.fillRect(0, 0, 260, 230);
     // 雲
-    for (const cl of this.clouds) ctx.drawImage(cl.img, cl.x, cl.y);
+    for (const cl of this.clouds) ctx.drawImage(cl.img, cl.x, cl.y, cl.w, cl.w * 0.62);
     ctx.drawImage(this.far, 0, 0);
     // 屋敷の影（窓の灯りがゆらぐ）
     ctx.drawImage(this.mansion, 0, 0);

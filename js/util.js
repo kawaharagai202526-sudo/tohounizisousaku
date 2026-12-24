@@ -13,6 +13,8 @@ const TAU = Math.PI * 2;
 const DEG = Math.PI / 180;
 
 const FONT_JP = '"Shippori Mincho", "Yu Mincho", "YuMincho", "Hiragino Mincho ProN", "IPAMincho", "Noto Serif JP", serif';
+// 数字（スコア・残り時間・ボーナスなど）。FONT_EN は小文字の高さの古い字形の数字で、0 が o、1 が ı に見えるため、数字には使わない
+const FONT_NUM = FONT_JP;
 const FONT_EN = '"Cormorant Garamond", "Palatino Linotype", Palatino, Georgia, serif';
 
 function clamp(v, a, b) { return v < a ? a : v > b ? b : v; }
