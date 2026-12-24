@@ -91,6 +91,11 @@
   }
   #startFull:hover, #startFull:focus-visible { background: rgba(40, 24, 90, 0.92); outline: none; }
   #startFull[hidden], #start[hidden] + #startFull { display: none; }
+  /* 縦に持ったスマホ：板が題の副題に重ならないように、少し下げる */
+  @media (pointer: coarse) and (orientation: portrait) {
+    #start { padding: 12px 34px; transform: translateY(18px); }
+    #startFull { transform: translateY(12px); }
+  }
   #hint {
     display: none;
     margin: 0;
@@ -99,13 +104,14 @@
     font-size: 13px;
     color: var(--ink-dim);
   }
-  @media (orientation: portrait) and (max-width: 720px) {
+  @media (pointer: coarse) and (orientation: portrait) and (max-width: 720px) {
     body { padding-inline: 0; } /* 縦持ちは左右の余白をなくして、画面を少しでも大きく */
     #hint { display: block; padding-inline: 12px; text-wrap: balance; }
   }
   /* 縦持ちのスマホで遊んでいるあいだ：弾幕を幅いっぱいに。情報欄とボタンは弾幕の下（js/main.js の VIEW_TALL） */
   body.tall-play #wrap { align-items: flex-start; padding-block: 0; }
   body.tall-play #hint { display: none; }
+  body.tall-tight #adminHotspot { pointer-events: none; }
 
   /* ---------- フィードバックの画面のボタン（js/menus.js の FeedbackScene がキャンバスの上に重ねる） ---------- */
   #feedbackUI {
@@ -472,7 +478,7 @@ const GAME_INFO = {
 };
 
 // ゲームの版（package.json の version と同じにする。テストで確かめている）
-const GAME_VERSION = '2.24.0';
+const GAME_VERSION = '2.25.0';
 
 // 難易度 0:Easy 1:Normal 2:Hard 3:Lunatic 4:Extra（エキストラステージだけの難易度。難易度選択には出ない）
 let DIFF = 1;
@@ -489,9 +495,13 @@ const Store = {
   get(key, def) {
     try {
       const v = localStorage.getItem(this.prefix + key);
-      return v === null ? def : JSON.parse(v);
+      if (v === null) return def;
+      const x = JSON.parse(v);
+      return def == null || this.sameKind(x, def) ? x : def; // 形がちがう値（こわれた・手で直した）は、はじめの値にする
     } catch (e) { return def; }
   },
+  // 数・文字・真偽・オブジェクトの形が同じか（null と配列は、オブジェクトとは別のもの）
+  sameKind(x, def) { return typeof x === typeof def && x !== null && Array.isArray(x) === Array.isArray(def); },
   set(key, value) {
     try { localStorage.setItem(this.prefix + key, JSON.stringify(value)); } catch (e) { /* 保存できなくても続行 */ }
   },
@@ -843,7 +853,9 @@ const Input = {
   onMarginDown(e) {
     if (e.pointerType === 'mouse' || this.suspended) return;
     const g = Game.scene, t = e.target;
-    if (!(g instanceof GameScene) || g.paused || g.continueMenu) return;
+    // エンドロールの「押しているあいだ早送り」も、余白で効くようにする
+    const play = g instanceof GameScene && !g.halted;
+    if (!play && !(g instanceof StaffRollScene)) return;
     if (t === this.canvas || (t.closest && t.closest('button, a, input, textarea, select, #adminHotspot, #feedbackUI, #start'))) return;
     this.firstInput();
     e.preventDefault();
@@ -860,6 +872,7 @@ const Input = {
     if (!ptr || ptr.role !== 'move') return;
     e.preventDefault();
     const p = this.toLogical(e);
+    if (ptr.lx === null) { ptr.lx = p.x; ptr.ly = p.y; return; } // dropMove のあと：いまの位置から数えなおす
     this.moveDX += p.x - ptr.lx;
     this.moveDY += p.y - ptr.ly;
     ptr.lx = p.x;
@@ -889,6 +902,13 @@ const Input = {
   setTouchButtons(list) {
     this.touchButtons = list;
     for (const b of list) if (b.toggle) this.virtual[b.action] = false;
+  },
+
+  // たまった移動量を捨てる。指をつけたままなら、次に動いたところから数えなおす。
+  // 遊んでいないあいだ（メニュー・一時停止など）になぞったぶんや、画面の大きさが変わる前の座標で、自機が飛ばないように
+  dropMove() {
+    this.moveDX = this.moveDY = 0;
+    for (const p of this.pointers.values()) if (p.role === 'move') p.lx = null;
   },
 
   consumeMove() {
@@ -1046,8 +1066,8 @@ const Sound = {
   echoIn: null,
   noiseBuf: null,
   pulseWave: null,
-  bgmVolume: Store.get('bgmVol', 0.7),
-  seVolume: Store.get('seVol', 0.7),
+  bgmVolume: clamp(Store.get('bgmVol', 0.7), 0, 1),
+  seVolume: clamp(Store.get('seVol', 0.7), 0, 1),
   muted: Store.get('muted', false),
   duck: 1, // 一時停止中は BGM を小さくする倍率（音量の設定やミュートを変えても保つ）
   pending: new Map(), // このフレームに鳴らす効果音（名前 → オプション）
@@ -2548,20 +2568,22 @@ function bulletSheetRect(type, color) {
 
 // 弾の絵のまわりに、暗いふちを付ける（明るい背景や弾どうしの重なりでも、1つずつ見分けられるように）。
 // 絵の形（透けかた）を暗い色で塗ったものを、8方向に少しずらして絵の下に敷く。大きさと当たり判定は変わらない
+// 茶・煤の弾は、暗い茶色や黒の背景にまぎれるので、暗いふちの内側に明るいふちも付ける（2.25.0。BULLET_EDGE_LIGHT）
 const BULLET_EDGE = { color: 'rgb(10,6,24)', w: 0.9, a: 0.55 };
-function addBulletEdge(c) {
+const BULLET_EDGE_LIGHT = { brown: { color: 'rgb(255,226,178)', w: 0.75, a: 0.5 }, soot: { color: 'rgb(226,220,246)', w: 0.75, a: 0.6 } };
+function addBulletEdge(c, edge = BULLET_EDGE) {
   const w = c.width, h = c.height;
   const sil = makeCanvas(w, h), sx = sil.getContext('2d');
   sx.drawImage(c, 0, 0);
   sx.globalCompositeOperation = 'source-in';
-  sx.fillStyle = BULLET_EDGE.color;
+  sx.fillStyle = edge.color;
   sx.fillRect(0, 0, w, h);
   const x = c.getContext('2d');
   x.save();
   x.setTransform(1, 0, 0, 1, 0, 0);
   x.globalCompositeOperation = 'destination-over';
-  x.globalAlpha = BULLET_EDGE.a;
-  const d = BULLET_EDGE.w * SPR;
+  x.globalAlpha = edge.a;
+  const d = edge.w * SPR;
   for (let i = 0; i < 8; i++) x.drawImage(sil, Math.cos((i / 8) * TAU) * d, Math.sin((i / 8) * TAU) * d);
   x.restore();
 }
@@ -2581,7 +2603,10 @@ function getBulletSprite(type, color) {
       x.scale(SPR, SPR);
       x.translate(def.size / 2, def.size / 2);
       def.draw(x, BCOL[color] || BCOL.white);
-      if (!def.additive) addBulletEdge(c);
+      if (!def.additive) {
+        if (BULLET_EDGE_LIGHT[color]) addBulletEdge(c, BULLET_EDGE_LIGHT[color]);
+        addBulletEdge(c);
+      }
     }
     spriteCache.set(key, c);
   }
@@ -4433,7 +4458,7 @@ class CollapseBG {
     if (this.rumble > 0) this.rumble--;
   }
   draw(ctx) {
-    const sh = this.rumble > 0 ? this.rumble * 0.25 : 0;
+    const sh = this.rumble > 0 && !(G && G.bg === this && G.halted) ? this.rumble * 0.25 : 0; // 止めているあいだは揺らさない
     ctx.save();
     // 屋敷がかたむいていく：床をゆっくり回す
     const ang = -0.035 + Math.sin(this.t * 0.004) * 0.025;
@@ -5906,7 +5931,7 @@ const PLAYER_TYPES = {
     sprite: { image: 'player', h: 30, ax: 0.3, ay: 0.52 },
     shotDesc: ['高速移動：ホーミングアミュレット', '低速移動：パスウェイジョンニードル'],
     bombName: '霊符「夢想封印」',
-    desc: '誘導弾で敵を自動で狙う、扱いやすいタイプ。\nボムは画面中の敵を追いかける光の玉。',
+    desc: '誘導弾で敵を自動で狙う、\n扱いやすいタイプ。\nボムは画面中の敵を\n追いかける光の玉。', // 11 文字までで改行（語のとちゅうで切れないように）
     bombInvuln: 250,
     makeBomb: p => new FantasySeal(p),
     focusLaser: false,
@@ -5934,7 +5959,7 @@ const PLAYER_TYPES = {
     sprite: { image: 'marisaPlayer', h: 30, ax: 0.58, ay: 0.5 },
     shotDesc: ['高速移動：マジックミサイル', '低速移動：イリュージョンレーザー'],
     bombName: '恋符「マスタースパーク」',
-    desc: '攻撃力と移動速度に優れたパワータイプ。\nボムは前方を焼き払う極太レーザー。',
+    desc: '攻撃力と移動速度に\n優れたパワータイプ。\nボムは前方を焼き払う\n極太レーザー。',
     bombInvuln: 270,
     makeBomb: p => new MasterSpark(p),
     focusLaser: true,
@@ -5995,7 +6020,7 @@ const OPT_LAYOUT = {
 // ------------------------------------------------------------
 // 自機の弾の太さの倍率（見た目と当たり判定。2.14.0 でユーザーの指定「弾を1.3倍太くする」。魔理沙の低速のレーザーも）
 const PSHOT_THICK = 1.3;
-const PSHOT_ALPHA = 0.8; // 自機の弾の濃さ（敵の弾のじゃまにならないように、少し透かす）
+const PSHOT_ALPHA = 0.62; // 自機の弾の濃さ（敵の弾・アイテムとまぎれないように透かす。2.24.0 は 0.8）
 
 class PShot {
   constructor(kind, x, y, vx, vy, dmg) {
@@ -6193,7 +6218,8 @@ class MasterSpark {
   }
 }
 
-// 魔理沙の低速のレーザーの断面（横に伸ばして使う）。外側の広い淡い緑・まん中の光・内側の白い芯を1枚にまとめておき、毎回グラデーションを作らない
+// 魔理沙の低速のレーザーの断面（横に伸ばして使う）。外側の広い淡い緑・まん中の光・内側の白い芯を1枚にまとめておき、毎回グラデーションを作らない。
+// 濃さは、上に重なる敵の弾が見える明るさにおさえる（2.25.0。2.24.0 は 0.25・0.75・0.9 で、白く飛んでいた）
 let beamStrip = null;
 function getBeamStrip() {
   if (beamStrip) return beamStrip;
@@ -6205,10 +6231,10 @@ function getBeamStrip() {
     x.fillStyle = g;
     x.fillRect(64 - half, 0, half * 2, 4);
   };
-  band(64, [[0, 'rgba(80,255,120,0)'], [0.5, 'rgba(90,255,130,0.25)'], [1, 'rgba(80,255,120,0)']]);
+  band(64, [[0, 'rgba(80,255,120,0)'], [0.5, 'rgba(90,255,130,0.14)'], [1, 'rgba(80,255,120,0)']]);
   x.globalCompositeOperation = 'lighter'; // 光を足して重ねる（画面に重ねるときと同じ）
-  band(32, [[0, 'rgba(80,255,120,0)'], [0.5, 'rgba(230,255,200,0.75)'], [1, 'rgba(80,255,120,0)']]);
-  band(32 * 0.35, [[0, 'rgba(255,255,255,0)'], [0.3, 'rgba(255,255,255,0.9)'], [0.7, 'rgba(255,255,255,0.9)'], [1, 'rgba(255,255,255,0)']]);
+  band(32, [[0, 'rgba(80,255,120,0)'], [0.5, 'rgba(230,255,200,0.42)'], [1, 'rgba(80,255,120,0)']]);
+  band(32 * 0.35, [[0, 'rgba(255,255,255,0)'], [0.3, 'rgba(255,255,255,0.3)'], [0.7, 'rgba(255,255,255,0.3)'], [1, 'rgba(255,255,255,0)']]);
   return beamStrip;
 }
 
@@ -6891,7 +6917,7 @@ const DIALOGUE_PORTRAIT_SCALE = 5;
 function dialogueEffect(a, g) {
   // 難易度で曲が変わることがある（SONGS の byDiff）
   if (a.bgm) { const id = songForDiff(a.bgm); Sound.playBgm(id); g.showBgmTitle(id); }
-  if (a.title) g.bossTitle = { id: a.title, frame: 0 };
+  if (a.title) g.bossTitle = { id: a.title, frame: 0, low: !g.chokotto }; // low：立ち絵の顔に重ならないように、会話の枠のすぐ上に出す
   if (a.event && g.bg && g.bg.event) g.bg.event(a.event);
 }
 // 会話を飛ばすとき（ちょこっとプレイ。2.22.0）：台詞は出さずに、演出の行だけを順に起こす
@@ -7146,9 +7172,12 @@ function drawTouchButtons(ctx, list) {
 // 画面の大きさ・映す範囲（横・縦）・難易度・遊び方・タッチの表示・パーティーの有無が変わったときと、字が届いたときに作り直す
 const panelCache = { key: '', canvas: null };
 
+// 難易度の下に出す、遊び方の名前（本編・エキストラは出さない）
+function playKindLabel(g) { return g.chokotto ? 'ちょこっとプレイ' : g.spellPractice ? 'スペルカード練習' : g.practice ? 'プラクティス' : ''; }
+
 function getPanelCache(g) {
   const tall = Game.view === VIEW_TALL;
-  const key = [Game.canvas.width, Game.canvas.height, tall, DIFF, g.chokotto ? 'c' : g.practice ? 'p' : '', Input.isTouch, Party.active].join();
+  const key = [Game.canvas.width, Game.canvas.height, tall, DIFF, playKindLabel(g), Input.isTouch, Party.active].join();
   if (key === panelCache.key) return panelCache.canvas;
   const c = panelCache.canvas || makeCanvas(1, 1);
   c.width = Game.canvas.width; // 大きさを入れなおすと中身が消える
@@ -7185,10 +7214,10 @@ function drawWidePanelBase(ctx, g) {
   ctx.font = `italic 700 22px ${FONT_EN}`;
   ctx.textAlign = 'center';
   strokeText(ctx, DIFF_NAMES[DIFF], 522, 38, DIFF_COLORS[DIFF], 'rgba(0,0,0,0.8)', 3);
-  if (g.practice || g.chokotto) {
+  if (playKindLabel(g)) {
     ctx.font = `12px ${FONT_JP}`;
     ctx.fillStyle = '#b8a8e0';
-    ctx.fillText(g.chokotto ? '― ちょこっとプレイ ―' : '― プラクティス ―', 522, 58);
+    ctx.fillText(`― ${playKindLabel(g)} ―`, 522, 58);
   }
 
   ctx.font = `600 14px ${FONT_JP}`;
@@ -7213,11 +7242,11 @@ function drawTallPanelBase(ctx, g) {
   ctx.font = `italic 700 18px ${FONT_EN}`;
   ctx.textAlign = 'left';
   strokeText(ctx, DIFF_NAMES[DIFF], xL, rows[0], DIFF_COLORS[DIFF], 'rgba(0,0,0,0.8)', 3);
-  if (g.practice || g.chokotto) {
+  if (playKindLabel(g)) {
     ctx.font = `10px ${FONT_JP}`;
     ctx.textAlign = 'right';
     ctx.fillStyle = '#b8a8e0';
-    ctx.fillText(g.chokotto ? 'ちょこっとプレイ' : 'プラクティス', vL, rows[0]);
+    ctx.fillText(playKindLabel(g), vL, rows[0]);
   }
   ctx.font = `600 12px ${FONT_JP}`;
   ctx.textAlign = 'left';
@@ -7374,6 +7403,20 @@ function drawBossHud(ctx, g) {
     ctx.lineWidth = 1;
     ctx.strokeRect(5.5, 19.5, w + 1, 5);
   }
+  // 耐久スペル：体力のかわりに「耐久」の札と、残り時間の帯（青）を出す
+  if (ph && ph.survival) {
+    const x0 = 42, w = FIELD_W - 54 - x0, kk = clamp(b.timer / (ph.time * 60), 0, 1);
+    ctx.font = `700 12px ${FONT_JP}`;
+    ctx.textAlign = 'left';
+    strokeText(ctx, '耐久', 6, 23, '#bfe4ff', 'rgba(0,0,0,0.9)', 3);
+    ctx.fillStyle = 'rgba(0,0,0,0.5)';
+    ctx.fillRect(x0, 21, w, 4);
+    ctx.fillStyle = '#7cc8ff';
+    ctx.fillRect(x0, 21, w * kk, 4);
+    ctx.strokeStyle = 'rgba(255,255,255,0.35)';
+    ctx.lineWidth = 1;
+    ctx.strokeRect(x0 - 0.5, 20.5, w + 1, 5);
+  }
   // 残り時間（10秒からは、秒が変わるたびに少し大きくなって戻る）
   if (ph) {
     const sec = Math.max(0, Math.ceil(b.timer / 60));
@@ -7409,7 +7452,8 @@ function drawSpellName(ctx, g) {
   const x = FIELD_W - 8;
   // ボスや自機が重なっている時は薄くする（濃さ sp.cover は GameScene.update で進める）
   const b = g.boss, p = g.player;
-  sp.covered = t >= 1 && !!((b && b.y < 96 && b.x > x - w - 40) || (p.y < 90 && p.x > x - w - 50));
+  // 自機が重なるときは弾が見えるように大きく、ボスだけのときは名前が読めるように少しだけ薄くする
+  sp.covered = t < 1 ? 0 : p.y < 90 && p.x > x - w - 50 ? 1 : b && b.y < 96 && b.x > x - w - 40 ? 0.35 : 0;
   const fade = Math.min(1, f / 15), ta = fade * (1 - 0.45 * sp.cover);
   ctx.globalAlpha = fade * (1 - 0.75 * sp.cover);
   const grad = ctx.createLinearGradient(x - w - 40, 0, x, 0);
@@ -7429,6 +7473,10 @@ function drawSpellName(ctx, g) {
     const bonus = g.spellFailed ? 'Failed' : padScore(g.spellBonus, 8);
     const hist = `History ${sp.history.got}/${sp.history.tried}`;
     strokeText(ctx, `Bonus ${bonus}   ${hist}`, x, y + 20, g.spellFailed ? '#a0a0b8' : '#ffe8b0', 'rgba(0,0,0,0.9)', 2.5);
+    if (b && b.phase && b.phase.survival && f < 420) { // 耐久スペルの決まり（はじめだけ）
+      ctx.font = `600 12px ${FONT_JP}`;
+      strokeText(ctx, '倒せないスペル。時間まで避けきれば取得', x, y + 38, '#bfe4ff', 'rgba(0,0,0,0.9)', 3);
+    }
   }
   ctx.globalAlpha = 1;
 }
@@ -7510,6 +7558,14 @@ function drawBossTitle(ctx, g) {
   const a = f < 20 ? f / 20 : f > 160 ? (200 - f) / 40 : 1;
   const info = CHARA_INFO[bt.id];
   ctx.globalAlpha = Math.max(0, a);
+  ctx.save();
+  if (bt.low) { // 会話の枠（y=350〜）のすぐ上。後ろに、左がとける暗い帯
+    ctx.translate(0, 52);
+    const g2 = ctx.createLinearGradient(FIELD_W - 250, 0, FIELD_W, 0);
+    g2.addColorStop(0, 'rgba(8,4,24,0)'); g2.addColorStop(0.4, 'rgba(8,4,24,0.62)'); g2.addColorStop(1, 'rgba(8,4,24,0.72)');
+    ctx.fillStyle = g2;
+    ctx.fillRect(FIELD_W - 250, info.kana ? 211 : 221, 250, info.kana ? 65 : 55);
+  }
   ctx.textAlign = 'right';
   ctx.textBaseline = 'middle';
   if (info.title !== '？？？') {
@@ -7523,6 +7579,7 @@ function drawBossTitle(ctx, g) {
   }
   ctx.font = `800 26px ${FONT_JP}`;
   strokeText(ctx, info.name, FIELD_W - 18, 260, info.color, 'rgba(0,0,0,0.9)', 4);
+  ctx.restore();
   ctx.globalAlpha = 1;
 }
 
@@ -7530,6 +7587,7 @@ function drawMessages(ctx, g) {
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
   g.messages.forEach((m, i) => {
+    if (g.dialogue && m.frame < m.life - MSG_FADE) return; // 会話のあいだは出さない（終わってから出る）
     const a = m.frame < 10 ? m.frame / 10 : m.frame > m.life - 20 ? (m.life - m.frame) / 20 : 1;
     ctx.globalAlpha = Math.max(0, a);
     const y = 162 + i * 46;
@@ -7543,8 +7601,10 @@ function drawMessages(ctx, g) {
     ctx.font = `italic 700 24px ${FONT_EN}`;
     strokeText(ctx, m.text, FIELD_W / 2, y, m.color, 'rgba(0,0,0,0.85)', 4);
     if (m.sub) {
-      ctx.font = `700 15px ${FONT_NUM}`;
-      strokeText(ctx, m.sub, FIELD_W / 2, y + 22, '#ffffff', 'rgba(0,0,0,0.85)', 3);
+      // 説明の文が2行のときは配列で渡す
+      const subs = [].concat(m.sub);
+      ctx.font = `700 ${subs.length > 1 ? 14 : 15}px ${FONT_NUM}`;
+      subs.forEach((s, k) => strokeText(ctx, s, FIELD_W / 2, y + 22 + k * (subs.length > 1 ? 20 : 0) + (subs.length > 1 ? 4 : 0), '#ffffff', 'rgba(0,0,0,0.85)', 3));
     }
     ctx.restore();
   });
@@ -7642,10 +7702,11 @@ const EXTRA_STAGES = [];
 const EXTRA_UNLOCK = { open: true, minDiff: 1, noContinue: true };
 const EXTEND_POINTS = [50, 125, 250, 400, 600];
 // lives：初期残機  bulletSprites：弾の見た目をスプライト（img/bullets.png）にするか（試験用。2.19.0）
-const Settings = { lives: Store.get('lives', 3), bulletSprites: Store.get('bulletSprites', false) };
+const Settings = { lives: clamp(Math.round(Store.get('lives', 3)), 0, 5), bulletSprites: Store.get('bulletSprites', false) };
 const PRACTICE_POWER = [100, 250, 400, 400, 400, 400]; // プラクティス開始時の霊力（面ごと）
 const EXTRA_POWER = 400;                               // エキストラステージ開始時の霊力
 const REVENGE_KINDS = new Set(['fairy', 'foot', 'kedama', 'hand', 'handEye', 'bug', 'bigfairy']);
+const MSG_FADE = 20;                                   // 画面のまん中の文字が消えるまでのフレーム数
 const MAX_CONTINUES = 3;                               // コンティニューできる回数（2.14.0 でユーザーの指定「上限は３回」）
 
 // ------------------------------------------------------------
@@ -7720,18 +7781,24 @@ function* chokottoRoad(g, gen) {
 // ボスの体力の倍率（2.12.0 でユーザーの指定「全体の体力を１０％減らす（特にスペカ中）」。通常攻撃は 10%、スペルカードは 20% 減らした）
 const BOSS_HP_SCALE = { non: 0.9, spell: 0.8 };
 
-// スペルカード取得履歴
+// スペルカード取得履歴。帳面（book）は2つ：'spells'＝本編・プラクティスなど、'spellsPractice'＝スペルカード練習（2.25.0）。
+// 練習で、本編の「History」の数字が増えないように分けてある。スペルカードの名前を変えるときは、両方を書きかえること（js/util.js の migrateSave）
 const SpellHistory = {
-  data: Store.get('spells', {}),
-  key(name) { return `${DIFF}:${G.charId}:${name}`; },
-  get(name) { return this.data[this.key(name)] || { got: 0, tried: 0 }; },
-  bump(name, field) {
-    const k = this.key(name);
-    const d = this.data[k] || { got: 0, tried: 0 };
-    d[field]++;
-    this.data[k] = d;
-    Store.set('spells', this.data);
+  data: { spells: Store.get('spells', {}), spellsPractice: Store.get('spellsPractice', {}) },
+  key(name, diff = DIFF, charId = G.charId) { return `${diff}:${charId}:${name}`; },
+  // 1枚ぶんの記録。形がおかしいとき（こわれた保存データ）は 0 回から数える
+  get(name, book = 'spells', diff, charId) {
+    const d = this.data[book][this.key(name, diff, charId)], n = v => (Number.isFinite(v) && v > 0 ? Math.floor(v) : 0);
+    return { got: n(d && d.got), tried: n(d && d.tried) };
   },
+  bump(name, field, book = 'spells') {
+    const d = this.get(name, book);
+    d[field]++;
+    this.data[book][this.key(name)] = d;
+    Store.set(book, this.data[book]);
+  },
+  // その難易度で、会ったことがあるか（どちらの自機でもよい。スペルカード練習で選べるのは、会ったカードだけ）
+  met(name, diff) { return PLAYER_IDS.some(id => this.get(name, 'spells', diff, id).tried > 0); },
 };
 
 let G = null;
@@ -7746,6 +7813,29 @@ function allStages() {
 }
 // エキストラステージを遊べるか（はじめから遊べるか、解放ずみか管理者ページのキー「E」で、面のデータもある）
 function extraPlayable() { return EXTRA_STAGES.length > 0 && (EXTRA_UNLOCK.open || Store.get('extraUnlocked', false) || !!Cheats.on.extraOpen); }
+
+// スペルカード練習の一覧（2.25.0）。面ごとのタブ：{ label, diff, cards: [{ name, boss, mid, survival, opts }] }
+//   opts：GameScene に渡す面とカードの番号。phase は「その難易度で出る攻撃だけを数えた番号」（fight と同じ数えかた。スペルカードでない攻撃も数える）
+//   エキストラは枚数が多いので、SPELL_TAB_ROWS 枚までに収まるように分ける
+const SPELL_TAB_ROWS = 8;
+function spellPracticeTabs(diff) {
+  const tabs = [];
+  for (const { st, i, extra } of allStages()) {
+    if (extra && !extraPlayable()) continue;
+    const d = extra ? EXTRA_DIFF : diff, cards = [];
+    for (const b of st.bosses || []) {
+      b.phases.filter(ph => d >= (ph.minDiff || 0)).forEach((ph, k) => {
+        if (ph.type !== 'spell') return;
+        cards.push({ name: ph.name, boss: b.id, mid: !!b.mid, survival: !!ph.survival, opts: { stage: i, extra, bossTest: { id: b.id, phase: k + 1, only: true } } });
+      });
+    }
+    const parts = Math.ceil(cards.length / SPELL_TAB_ROWS), n = Math.ceil(cards.length / parts);
+    for (let p = 0; p < parts; p++) {
+      tabs.push({ label: extra ? `EX${parts > 1 ? ` ${p + 1}` : ''}` : `${i + 1}面`, diff: d, cards: cards.slice(p * n, (p + 1) * n) });
+    }
+  }
+  return tabs;
+}
 
 // 開発用：ボスの攻撃をすぐ試す（プラクティス扱いなので記録されない）
 //   startBossTest({ boss: 'toganoo', phase: 3, diff: 3, char: 'marisa', only: true })
@@ -7781,6 +7871,8 @@ class GameScene {
     this.opts = opts;
     this.charId = opts.character;
     this.practice = !!opts.practice;
+    this.spellPractice = !!opts.spellPractice; // スペルカード練習（2.25.0。1枚だけ・残機 0・ボムなし。practice も true）
+    this.practiceEnd = null;                   // スペルカード練習が終わったときの項目
     this.chokotto = !!opts.chokotto;           // ちょこっとプレイ（2.22.0）
     this.roadSkip = false;                     // ちょこっとプレイで道中を飛ばしているところ（敵・弾を出さない）
     this.extra = !!opts.extra;                // エキストラステージ
@@ -7789,11 +7881,11 @@ class GameScene {
     this.score = 0;
     this.hiKey = `hi_${DIFF}_${this.charId}`;
     this.hiScore = Math.max(Store.get(this.hiKey, 0), 1000000);
-    this.initialLives = Settings.lives;
+    this.initialLives = this.spellPractice ? 0 : Settings.lives;
     this.lives = this.initialLives;
-    this.bombs = 3;
+    this.bombs = this.spellPractice ? 0 : 3;
     const startStage = opts.stage || 0;
-    this.power = this.extra ? EXTRA_POWER : this.practice ? PRACTICE_POWER[startStage] : 100;
+    this.power = this.extra || this.spellPractice ? EXTRA_POWER : this.practice ? PRACTICE_POWER[startStage] : 100;
     this.graze = 0;
     this.pointItems = 0;
     this.extendIdx = 0;
@@ -7817,8 +7909,11 @@ class GameScene {
     this.startStage(startStage);
   }
 
+  // 進んでいないあいだ（一時停止・コンティニュー・スペルカード練習が終わった画面）。画面の揺れも止める
+  get halted() { return this.paused || !!this.continueMenu || !!this.practiceEnd; }
+
   // タイトルへ戻るときに選んでおく項目（遊んだ種類）
-  get titleItem() { return this.extra ? 'extra' : this.chokotto ? 'chokotto' : this.practice ? 'practice' : 'start'; }
+  get titleItem() { return this.spellPractice ? 'practice' : this.extra ? 'extra' : this.chokotto ? 'chokotto' : this.practice ? 'practice' : 'start'; }
 
   enter() { Input.setTouchButtons(touchButtons()); }
   exit() { Input.setTouchButtons([]); }
@@ -7872,6 +7967,7 @@ class GameScene {
   }
 
   *stageFlow() {
+    if (this.spellPractice) { yield* this.spellPracticeFlow(this.opts.bossTest); return; }
     // 曲は難易度で変わることがある（SONGS の byDiff）
     const bgm = songForDiff(this.stage.bgm);
     Sound.playBgm(bgm);
@@ -7902,6 +7998,20 @@ class GameScene {
     yield* this.bossDown(boss);
     yield 60;
     this.finish('practice');
+  }
+
+  // スペルカード練習の流れ：会話も面の名前も出さず、選んだ1枚だけと戦って、終わったら項目を出す
+  *spellPracticeFlow(bt) {
+    const meta = this.stage.bosses.find(b => b.id === bt.id);
+    this.practiceCard = meta.phases.filter(ph => DIFF >= (ph.minDiff || 0))[bt.phase - 1].name;
+    // ボスの曲（中ボスは面の曲）。「もう一度」のときは同じ曲なので、頭に戻らずそのまま続く（Sound.playBgm）
+    Sound.playBgm(songForDiff(meta.bgm || this.stage.bgm));
+    yield 15;
+    const boss = this.spawnStageBoss(meta.id, { x: FIELD_W / 2, y: -50 });
+    yield* boss.moveTo(FIELD_W / 2, 100, 30);
+    yield* this.fight(boss, meta.phases);
+    yield 50; // 「Get Spell Card Bonus!!」を見せてから
+    this.endSpellPractice();
   }
 
   // キー「V」を入れたとき：道中（中ボスを含む）を打ち切ってボス戦へ
@@ -7986,6 +8096,7 @@ class GameScene {
       this.startStage(i);
     }
     Cheats.apply(this);
+    if (this.practiceEnd) { this.updatePracticeEnd(); return; }
     if (this.continueMenu) { this.updateContinue(); return; }
     if (this.paused) { this.updatePause(); return; }
     if (Input.pressed('pause') || (Input.isTouch && document.hidden)) { this.openPause(); return; }
@@ -7995,7 +8106,7 @@ class GameScene {
     this.tasks.update();
     if (this.dialogue) this.dialogue.update();
     this.player.update(this);
-    if (this.continueMenu) return;
+    if (this.continueMenu || this.practiceEnd) return;
     if (this.kyou) updateKyou(this); // エキストラの方違え（js/extra.js）
 
     // 自機ショット
@@ -8042,7 +8153,8 @@ class GameScene {
     const target = this.spellBgKind ? 1 : 0;
     this.spellBgAlpha = clamp(this.spellBgAlpha + (target ? 0.03 : -0.03), 0, 1);
     if (this.spellBgKind) this.lastSpellBg = this.spellBgKind;
-    for (const m of this.messages) m.frame++;
+    // 会話のあいだに出た文字は、会話が終わってから出す（立ち絵に重ねない）。消えかけの文字だけ、そのまま消す
+    for (const m of this.messages) if (!this.dialogue || m.frame >= m.life - MSG_FADE) m.frame++;
     this.messages = this.messages.filter(m => m.frame < m.life);
     if (this.stageTitle) this.stageTitle.frame++;
     if (this.bossTitle) this.bossTitle.frame++;
@@ -8052,7 +8164,7 @@ class GameScene {
     if (this.spell) {
       this.spell.frame++;
       // ボスや自機と本当に重なるあいだは、スペル名をなめらかに薄くする（重なりは描画で調べて sp.covered に入れる）
-      this.spell.cover += ((this.spell.covered ? 1 : 0) - this.spell.cover) * 0.12;
+      this.spell.cover += (this.spell.covered - this.spell.cover) * 0.12;
     }
     if (this.boss) { // 体力ゲージ：減ったぶんは赤く残ってから追いつく
       const b = this.boss, kk = bossHpRate(b);
@@ -8187,7 +8299,7 @@ class GameScene {
       }
       case 'bomb':
         this.bombs = Math.min(this.bombs + 1, 8);
-        this.msg('Spell Card Get!', '#80ffa0');
+        this.msg('Bomb Up!!', '#80ffa0'); // 2.24.x までは「Spell Card Get!」で、スペルカードを取得した知らせとまぎらわしかった
         break;
       case 'life': this.extend(); break;
       case 'star': this.score += 1500; break;
@@ -8229,7 +8341,7 @@ class GameScene {
     this.misses++;
     if (!Cheats.on.noLoss) this.lives--; // キー「C」：残機が減らない
     this.spellFailed = true;
-    this.bombs = 3;
+    this.bombs = this.spellPractice ? 0 : 3;
     const lost = Math.min(this.power, 50);
     this.power -= lost;
     this.bullets.cancelAll(false);
@@ -8243,6 +8355,7 @@ class GameScene {
   }
 
   onOutOfLives() {
+    if (this.spellPractice) { this.endSpellPractice(); return; } // 被弾したら、その場で終わり
     // エキストラステージはコンティニューできない。本編も MAX_CONTINUES 回まで
     if (this.extra || this.continues >= MAX_CONTINUES) { this.finish('gameover'); return; }
     this.continueMenu = { sel: 0, frame: 0 };
@@ -8252,12 +8365,15 @@ class GameScene {
   updateContinue() {
     const m = this.continueMenu;
     m.frame++;
-    if (Input.repeat('up') || Input.repeat('down')) { m.sel = 1 - m.sel; Sound.se('cursor'); }
+    if (m.frame <= 30) return; // 避けている最中の操作で決まらないように、出てすぐは受けつけない
+    // よけながら方向キーを押したまま開くことが多いので、押しっぱなしでは動かさない（repeat は使わない）
+    if (Input.pressed('up') || Input.pressed('down')) { m.sel = 1 - m.sel; Sound.se('cursor'); }
     const tap = fieldMenuTap(2);
     if (tap >= 0) m.sel = tap;
-    if ((Input.pressed('shot') || tap >= 0) && m.frame > 20) {
+    if (Input.pressed('shot') || tap >= 0) {
       Sound.se('ok');
       if (m.sel === 0) {
+        Input.dropMove();
         this.continues++;
         this.score = this.continues;
         this.lives = this.initialLives;
@@ -8275,37 +8391,89 @@ class GameScene {
     }
   }
 
+  // スペルカード練習が終わった：リザルトへは移らず、その場で項目を出す（すぐにもう一度できるように）
+  endSpellPractice() {
+    const r = this.spellResult || { got: false }; // 被弾したときは、攻撃がまだ終わっていない
+    const h = SpellHistory.get(this.practiceCard, 'spellsPractice');
+    this.messages = [];
+    this.flash = null;
+    this.practiceEnd = {
+      sel: 0, frame: 0, title: r.got ? 'スペルカード取得！' : '失敗…',
+      sub: `${r.got && r.sec > 0 ? `残り ${r.sec} 秒で取得　` : ''}練習 ${h.got}／${h.tried} 回取得`,
+      items: [{ id: 'retry', label: 'もう一度' }, { id: 'cards', label: 'カードを選びなおす' }, { id: 'title', label: 'タイトルに戻る' }],
+    };
+  }
+  updatePracticeEnd() {
+    const m = this.practiceEnd, n = m.items.length;
+    m.frame++;
+    if (m.frame <= 20) return; // よけている最中の操作で決まらないように
+    if (Input.pressed('up')) { m.sel = (m.sel + n - 1) % n; Sound.se('cursor'); }
+    if (Input.pressed('down')) { m.sel = (m.sel + 1) % n; Sound.se('cursor'); }
+    const tap = fieldMenuTap(n);
+    if (tap >= 0) m.sel = tap;
+    if (Input.pressed('shot') || tap >= 0) { Sound.se('ok'); this.leaveTo(m.items[m.sel].id); }
+  }
+
   openPause() {
+    if (this.practiceEnd) return;
     this.paused = true;
     this.pauseSel = 0;
     this.pauseFrame = 0;
+    this.pauseAsk = null;                     // 「はい／いいえ」をたずねている項目（'retry'・'title'）
     Sound.se('pause');
     Sound.duck = 0.35; // BGM を小さくする（画面が変わると Game.setScene が戻す）
     Sound.applyVolume();
   }
   closePause() {
     this.paused = false;
+    Input.dropMove(); // 止まっているあいだになぞったぶんで、自機が飛ばないように
     Sound.duck = 1;
     Sound.applyVolume();
   }
+  // 一時停止の項目
+  get pauseItems() {
+    // 「いいえ」を下に置く：「最初からやり直す」と同じ場所なので、続けて2回押しても「はい」にならない
+    if (this.pauseAsk) return [{ id: 'yes', label: 'はい' }, { id: 'no', label: 'いいえ' }];
+    return [
+      { id: 'resume', label: 'ゲームを再開' }, { id: 'retry', label: '最初からやり直す' },
+      ...(this.spellPractice ? [{ id: 'cards', label: 'カードを選びなおす' }] : []),
+      { id: 'title', label: 'タイトルに戻る' },
+    ];
+  }
   updatePause() {
     this.pauseFrame++;
-    const n = 3;
+    const items = this.pauseItems, n = items.length;
     if (Input.repeat('up')) { this.pauseSel = (this.pauseSel + n - 1) % n; Sound.se('cursor'); }
     if (Input.repeat('down')) { this.pauseSel = (this.pauseSel + 1) % n; Sound.se('cursor'); }
     const tap = fieldMenuTap(n);
     if (tap >= 0) this.pauseSel = tap;
-    if (Input.pressed('pause') || Input.pressed('bomb')) { this.closePause(); return; }
+    if (Input.pressed('pause') || Input.pressed('bomb')) {
+      if (this.pauseAsk) this.askPause(null); else this.closePause();
+      return;
+    }
     if ((Input.pressed('shot') || tap >= 0) && this.pauseFrame > 5) {
       Sound.se('ok');
-      if (this.pauseSel === 0) this.closePause();
-      else if (this.pauseSel === 1) {
-        Game.setScene(new GameScene({ ...this.opts, seed: undefined }));
-      } else {
-        this.saveHiScore();
-        Game.setScene(new TitleScene(this.titleItem));
-      }
+      const id = items[this.pauseSel].id;
+      if (id === 'resume') this.closePause();
+      else if (id === 'no') this.askPause(null);
+      // 通しのプレイ（本編・エキストラ・ちょこっとプレイ）が終わる項目は、一度たしかめる。プラクティスはすぐ動く
+      else if (id !== 'yes' && !this.practice) this.askPause(id);
+      else this.leaveTo(id === 'yes' ? this.pauseAsk : id);
     }
+  }
+  // 「はい／いいえ」をたずねる（id が null なら、もとの項目へ戻る）
+  askPause(id) {
+    const back = this.pauseAsk;
+    this.pauseAsk = id;
+    this.pauseSel = id ? 1 : Math.max(0, this.pauseItems.findIndex(it => it.id === back));
+    this.pauseFrame = 0;
+  }
+  // このプレイをやめて移る。'retry'：同じ条件で最初から／'cards'：スペルカード練習の一覧へ／'title'：タイトルへ
+  leaveTo(id) {
+    this.saveHiScore(); // やり直すときも、そこまでのハイスコアは残す
+    if (id === 'retry') Game.setScene(new GameScene({ ...this.opts, seed: undefined }));
+    else if (id === 'cards') Game.setScene(new SpellSelectScene(this.opts.menuDiff ?? this.opts.difficulty, this.charId, this.opts.bossTest));
+    else Game.setScene(new TitleScene(this.titleItem));
   }
 
   // ---------------- ボス戦 ----------------
@@ -8326,6 +8494,9 @@ class GameScene {
     this.bullets.cancelAll(true);
     // ちょこっとプレイは会話を飛ばす（曲・ボスの名前・背景の演出だけは、会話の中の順に起こす）
     if (this.chokotto) { applyDialogueEffects(lines, this); return; }
+    // 「Get Spell Card Bonus!!」などの文字が出ていたら、読めるだけ待って（長くて 50 フレーム）、すっと消してから話しはじめる
+    for (let i = 0; i < 50 && this.messages.some(m => m.frame < 90); i++) yield;
+    for (const m of this.messages) m.frame = Math.max(m.frame, m.life - MSG_FADE);
     this.dialogue = new Dialogue(lines, this);
     while (!this.dialogue.done) yield;
     this.dialogue = null;
@@ -8356,12 +8527,13 @@ class GameScene {
     boss.untouchable = !!ph.survival;
     boss.invincible = spell ? 60 : 30;
     this.spellFailed = false;
+    const book = this.spellPractice ? 'spellsPractice' : 'spells'; // 取得履歴を書く帳面
     const base = ph.bonus ?? this.stageNo * 1000000 + index * 200000;
     if (spell) {
       this.spellsSeen++;
       this.spellBonus = base;
-      this.spell = { name: ph.name, frame: 0, history: SpellHistory.get(ph.name), cover: 0, covered: false };
-      SpellHistory.bump(ph.name, 'tried');
+      this.spell = { name: ph.name, frame: 0, history: SpellHistory.get(ph.name, book), cover: 0, covered: 0 };
+      SpellHistory.bump(ph.name, 'tried', book);
       Sound.se('spell');
       this.cutin = { id: boss.id, frame: 0 };
       Fx.spellStart(boss.x, boss.y, boss.circleColor);
@@ -8411,10 +8583,11 @@ class GameScene {
     }
     if (spell) {
       const captured = !this.spellFailed && (result === 'defeated' || ph.survival);
+      this.spellResult = { got: captured, sec: result === 'defeated' ? Math.ceil(boss.timer / 60) : 0 }; // スペルカード練習の終わりに出す
       if (captured) {
         this.score += this.spellBonus;
         this.spellsGot++;
-        SpellHistory.bump(ph.name, 'got');
+        SpellHistory.bump(ph.name, 'got', book);
         this.msg('Get Spell Card Bonus!!', '#ffe070', padScore(this.spellBonus, 8)).pop = true; // 大きく出て、縮んで止まる
         Sound.se('bonus');
       } else {
@@ -8471,7 +8644,7 @@ class GameScene {
     ctx.beginPath();
     ctx.rect(FIELD_X, FIELD_Y, FIELD_W, FIELD_H);
     ctx.clip();
-    const sh = this.shake > 0 ? Math.min(this.shake, 8) * 0.5 : 0;
+    const sh = this.shake > 0 && !this.halted ? Math.min(this.shake, 8) * 0.5 : 0;
     ctx.translate(FIELD_X + (sh ? frand(-sh, sh) : 0), FIELD_Y + (sh ? frand(-sh, sh) : 0));
     // 画面が揺れているあいだは、背景をほんの少し大きく描いて、端に黒いすき間を出さない
     ctx.save();
@@ -8524,7 +8697,15 @@ class GameScene {
       ctx.fillStyle = `rgba(${this.flash.color},${Math.max(0, this.flash.a)})`;
       ctx.fillRect(-8, -8, FIELD_W + 16, FIELD_H + 16); // 画面が揺れているときも、端に黒いすき間を出さない
     }
-    if (this.paused) drawFieldMenu(ctx, '一時停止', ['ゲームを再開', '最初からやり直す', 'タイトルに戻る'], this.pauseSel, Input.isTouch ? 'タップで選択' : 'Esc / X で再開');
+    if (this.paused) {
+      const ask = this.pauseAsk;
+      drawFieldMenu(ctx, ask === 'retry' ? '最初からやり直しますか？' : ask ? 'タイトルに戻りますか？' : '一時停止', this.pauseItems.map(it => it.label), this.pauseSel,
+        ask ? 'いまのプレイはここで終わります' : Input.isTouch ? 'タップで選択' : 'Esc / X で再開');
+    }
+    if (this.practiceEnd) {
+      const m = this.practiceEnd;
+      drawFieldMenu(ctx, m.title, m.items.map(it => it.label), m.sel, m.sub);
+    }
     if (this.continueMenu) drawFieldMenu(ctx, '満身創痍', ['コンティニューする', 'あきらめる'], this.continueMenu.sel, `コンティニューはあと ${MAX_CONTINUES - this.continues} 回`);
     ctx.restore();
     drawSidePanel(ctx, this);
@@ -11872,11 +12053,18 @@ function setKyou(g, dir, o = {}) {
   if (!g.kyou) g.kyou = { meter: 0, timer: 0, px: g.player.x, py: g.player.y, cur: null };
   Object.assign(g.kyou, { dir, next: o.next ?? null, power: o.power ?? 1 });
 }
-// 初めて凶方が出るときの説明（1回のプレイで1回だけ）
-function kyouHelp(g) {
+// 初めて凶方が出るときの説明（1回のプレイで1回だけ）。
+// ボス戦が始まる前の、弾のないところで見せる（2.25.0。前は弾が飛んでいるあいだに出ていて読めなかった）。Z で飛ばせる
+const KYOU_HELP_FRAMES = 210;
+function* kyouHelp(g) {
   if (g.kyouHelped) return;
   g.kyouHelped = true;
-  g.msg('方違え', '#ffb070', '光る方角（凶方）へ向かうと祟りの弾が来る', 300);
+  setKyou(g, 'boss');
+  g.kyou.demo = true; // 見せるだけ（祟りはたまらない）
+  const m = g.msg('方違え', '#ffb070', ['赤く光る方角（凶方）へ動くと、祟りの弾が来る', '左下の方位盤：赤＝いまの凶方　金＝次の凶方'], KYOU_HELP_FRAMES);
+  for (let f = 0; f < KYOU_HELP_FRAMES && !(f > 30 && (Input.pressed('shot') || Input.anyTap())); f++) yield;
+  m.frame = Math.max(m.frame, m.life - MSG_FADE);
+  g.kyou.demo = false;
 }
 
 // いまの凶方（八方の番号。'all' は -1、なしは null）
@@ -11897,7 +12085,7 @@ function updateKyou(g) {
   const dx = p.x - k.px, dy = p.y - k.py;
   k.px = p.x; k.py = p.y;
   k.cur = kyouIndex(g);
-  if (p.state !== 'normal' || g.dialogue || k.cur === null || p.bomb) { k.meter = Math.max(0, k.meter - 0.05); k.toward = false; return; }
+  if (p.state !== 'normal' || g.dialogue || k.demo || k.cur === null || p.bomb) { k.meter = Math.max(0, k.meter - 0.05); k.toward = false; return; }
   const v = Math.hypot(dx, dy);
   let toward = 0;
   if (v > 0.3) toward = k.cur === -1 ? 1 : (dx * KYOU_DIRS[k.cur].x + dy * KYOU_DIRS[k.cur].y) / v;
@@ -11970,9 +12158,22 @@ function drawKyouDial(ctx, g) {
   if (!k || (k.cur === null && k.next === null)) return;
   const cx = 30, cy = FIELD_H - 32, r = 21;
   const blink = 0.5 + 0.5 * Math.sin(g.frame * 0.2);
+  // 凶方へ動いて祟りがたまるあいだは、自機のまわりにも凶方の向きを細い弧で出す（方位盤を見なくても分かるように）
+  if (k.cur !== null && k.meter > 0.04 && g.player.state === 'normal') {
+    const p = g.player, a = k.cur === -1 ? 0 : dirAngle(k.cur), half = k.cur === -1 ? Math.PI : 0.5;
+    ctx.strokeStyle = `rgba(255,96,50,${0.3 + 0.55 * k.meter})`;
+    ctx.lineWidth = 2;
+    ctx.beginPath(); ctx.arc(p.x, p.y, 34, a - half, a + half); ctx.stroke();
+  }
   ctx.save();
   ctx.globalAlpha = dist(g.player.x, g.player.y, cx, cy) < 70 ? 0.3 : 0.92;
   ctx.translate(cx, cy);
+  if (k.demo) { // 説明のあいだは、方位盤に目が行くように輪を広げる
+    const q = (g.frame % 40) / 40;
+    ctx.strokeStyle = `rgba(255,220,130,${0.9 * (1 - q)})`;
+    ctx.lineWidth = 2;
+    ctx.beginPath(); ctx.arc(0, 0, r + 6 + q * 26, 0, TAU); ctx.stroke();
+  }
   ctx.fillStyle = 'rgba(28,18,8,0.65)';
   ctx.beginPath(); ctx.arc(0, 0, r + 4, 0, TAU); ctx.fill();
   for (let i = 0; i < 8; i++) {
@@ -12710,7 +12911,7 @@ EXTRA_STAGES.push({
     Sound.se('spark');
     yield 40;
     yield* g.talk(STORY.extra[g.charId].before);
-    kyouHelp(g);
+    yield* kyouHelp(g);
     g.holdFire = false; // 栂尾が撃たれたところから止めていた自機の弾を、ここから撃てるように戻す
     yield* g.fight(boss, KONJIN_PHASES);
     g.kyou = null;
@@ -13141,18 +13342,23 @@ const TITLE_ITEMS = [
 // ちょこっとプレイの説明（難易度選択の画面に出す）
 const CHOKOTTO_DESC = '道中が短く、会話なし。ボスの攻撃も少し省きます（ハイスコアは残りません）';
 
+const TITLE_HOLD = 14;
 class TitleScene {
   // sel は項目の番号か id（'music' など）
   constructor(sel = 0) {
     this.sel = typeof sel === 'string' ? Math.max(0, TITLE_ITEMS.findIndex(it => it.id === sel)) : sel;
     this.frame = 0;
     this.rects = [];
+    this.hold = 0; // 開始の板が消えたすぐあとの、操作を受けつけないフレーム数（開始のために押したキーで始まらないように）
   }
+  // 開始の板（index.html の #start）が出ているあいだは、板に重なる項目を出さず、題だけにする
+  get waiting() { const st = document.getElementById('start'); return !!st && !st.hidden; }
   get items() { return TITLE_ITEMS.map(it => ({ label: it.label, disabled: (it.id === 'extra' && !extraPlayable()) || (it.id === 'feedback' && !Feedback.hasForm) })); }
   enter() { Sound.playBgm('title'); }
   update() {
     this.frame++;
     menuBG().update();
+    if (this.hold > 0) { this.hold--; return; }
     this.sel = menuMove(this.sel, this.items.length);
     const tap = menuTapIndex(this.rects);
     if (tap >= 0) this.sel = tap;
@@ -13199,6 +13405,17 @@ class TitleScene {
     ctx.font = `italic 600 24px ${FONT_EN}`;
     strokeText(ctx, GAME_INFO.subtitle, 420, 184, '#ecd9a0', 'rgba(30,20,50,0.8)', 4);
     ctx.restore();
+    if (this.waiting) this.rects = [];
+    else this.drawMenu(ctx, a * (1 - this.hold / TITLE_HOLD));
+    ctx.globalAlpha = 1;
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.font = `11px ${FONT_JP}`;
+    ctx.fillStyle = 'rgba(200,190,240,0.7)';
+    ctx.fillText('本作品は上海アリス幻樂団「東方Project」の二次創作です。公式とは関係ありません。', SCREEN_W / 2, 466);
+  }
+  drawMenu(ctx, a) {
+    ctx.globalAlpha = a;
     // 項目の後ろをやわらかく暗くして、屋敷や家並みの上でも読めるようにする
     const mg = ctx.createLinearGradient(400, 0, 640, 0);
     mg.addColorStop(0, 'rgba(14,10,40,0)'); mg.addColorStop(0.25, 'rgba(14,10,40,0.5)'); mg.addColorStop(1, 'rgba(14,10,40,0.62)');
@@ -13216,10 +13433,6 @@ class TitleScene {
       ctx.fillStyle = 'rgba(255,230,170,0.9)';
       ctx.fillText(extraLockedText(), SCREEN_W - 16, 440);
     }
-    ctx.textAlign = 'center';
-    ctx.font = `11px ${FONT_JP}`;
-    ctx.fillStyle = 'rgba(200,190,240,0.7)';
-    ctx.fillText('本作品は上海アリス幻樂団「東方Project」の二次創作です。公式とは関係ありません。', SCREEN_W / 2, 466);
   }
 }
 
@@ -13243,7 +13456,8 @@ const DIFF_DESC = [
 class DifficultyScene {
   constructor(mode) {
     this.mode = mode;
-    this.sel = Store.get('lastDiff', 1);
+    const last = Store.get('lastDiff', 1);
+    this.sel = [0, 1, 2, 3].includes(last) ? last : 1;
     this.frame = 0;
   }
   update() {
@@ -13386,26 +13600,31 @@ class CharacterScene {
 // ------------------------------------------------------------
 //  プラクティスのステージ選択
 //  本編の MAIN_STAGE_COUNT 面を並べる。まだ STAGES にない面は「準備中」で選べない
+//  いちばん下の「スペルカード練習」（2.25.0）は、会ったことのあるスペルカードを1枚ずつ練習する画面（SpellSelectScene）へ
 // ------------------------------------------------------------
+const STAGE_SELECT_SPELL = MAIN_STAGE_COUNT; // 「スペルカード練習」の番号（面のあと）
 class StageSelectScene {
-  constructor(diff, charId) {
+  constructor(diff, charId, sel) {
     this.diff = diff;
     this.charId = charId;
+    this.anySpell = spellPracticeTabs(diff).some(t => t.cards.some(c => SpellHistory.met(c.name, t.diff)));
     // 前に選んだ面から始める（記録がないときや範囲の外は1面）
     const last = Store.get('lastStage', 0);
-    this.sel = Number.isInteger(last) && last >= 0 && last < MAIN_STAGE_COUNT ? last : 0;
+    this.sel = sel ?? (Number.isInteger(last) && last >= 0 && last < MAIN_STAGE_COUNT ? last : 0);
     this.frame = 0;
     this.rects = [];
   }
   update() {
     this.frame++;
     menuBG().update();
-    this.sel = menuMove(this.sel, MAIN_STAGE_COUNT);
+    this.sel = menuMove(this.sel, MAIN_STAGE_COUNT + 1);
     const tap = menuTapIndex(this.rects);
     if (tap >= 0) this.sel = tap;
     if ((Input.pressed('shot') || tap >= 0) && this.frame > 8) {
-      if (!STAGES[this.sel]) { Sound.se('cancel'); return; }
+      const spell = this.sel === STAGE_SELECT_SPELL;
+      if (spell ? !this.anySpell : !STAGES[this.sel]) { Sound.se('cancel'); return; }
       Sound.se('ok');
+      if (spell) { Game.setScene(new SpellSelectScene(this.diff, this.charId)); return; }
       Store.set('lastStage', this.sel);
       Game.setScene(new GameScene({ difficulty: this.diff, character: this.charId, stage: this.sel, practice: true }));
     } else if (backPressed()) {
@@ -13421,14 +13640,122 @@ class StageSelectScene {
     const items = Array.from({ length: MAIN_STAGE_COUNT }, (_, i) => (STAGES[i]
       ? `Stage ${i + 1}　${STAGES[i].name}`
       : { label: `Stage ${i + 1}　（準備中）`, disabled: true }));
-    this.rects = drawMenuList(ctx, items, this.sel, 200, 116, 42, { size: 21, hitW: 340 });
-    const st = STAGES[this.sel];
+    items.push({ label: 'スペルカード練習', disabled: !this.anySpell });
+    this.rects = drawMenuList(ctx, items, this.sel, 200, 114, 39, { size: 21, hitW: 340 });
+    const st = STAGES[this.sel], spell = this.sel === STAGE_SELECT_SPELL;
     ctx.textAlign = 'center';
     // 下の家並みと重なるので、暗い縁取りを付ける
     ctx.font = `italic 600 16px ${FONT_EN}`;
-    strokeText(ctx, st ? st.nameEn : 'Coming soon', SCREEN_W / 2, 384, '#d8c89a', 'rgba(18,10,44,0.9)', 3);
+    strokeText(ctx, spell ? 'Spell Practice' : st ? st.nameEn : 'Coming soon', SCREEN_W / 2, 386, '#d8c89a', 'rgba(18,10,44,0.9)', 3);
     ctx.font = `12px ${FONT_JP}`;
-    strokeText(ctx, st ? `開始時の霊力：${(PRACTICE_POWER[this.sel] / 100).toFixed(2)}` : 'この面はまだ遊べません', SCREEN_W / 2, 410, '#c8c0e8', 'rgba(18,10,44,0.9)', 3);
+    strokeText(ctx, spell ? (this.anySpell ? '会ったことのあるスペルカードを、1枚ずつ練習できます' : 'この難易度で会ったスペルカードが、まだありません')
+      : st ? `開始時の霊力：${(PRACTICE_POWER[this.sel] / 100).toFixed(2)}` : 'この面はまだ遊べません', SCREEN_W / 2, 410, '#c8c0e8', 'rgba(18,10,44,0.9)', 3);
+    drawBackButton(ctx);
+  }
+}
+
+// ------------------------------------------------------------
+//  スペルカード練習のカード選び（2.25.0。ユーザーの許可「プラクティスの中にスペルカード練習を足してよい」）
+//  上に面のタブ、下にその面のカード。本編などで会ったことのあるカードだけ選べる（どちらの自機で会ってもよい。会ったかどうかは難易度ごと）
+//  cur：はじめに選んでおくカード（GameScene の opts.bossTest）
+// ------------------------------------------------------------
+const SPELL_ROW_Y = 158, SPELL_ROW_GAP = 31;
+class SpellSelectScene {
+  constructor(diff, charId, cur = null) {
+    this.diff = diff;
+    this.charId = charId;
+    this.tabs = spellPracticeTabs(diff);
+    for (const t of this.tabs) for (const c of t.cards) {
+      c.met = SpellHistory.met(c.name, t.diff);
+      c.main = SpellHistory.get(c.name, 'spells', t.diff, charId);
+      c.prac = SpellHistory.get(c.name, 'spellsPractice', t.diff, charId);
+    }
+    // 前に選んだカード → なければ、会ったことのある最初のカード
+    const find = f => { for (let t = 0; t < this.tabs.length; t++) { const i = this.tabs[t].cards.findIndex(f); if (i >= 0) return [t, i]; } return null; };
+    [this.tab, this.sel] = (cur && find(c => c.boss === cur.id && c.opts.bossTest.phase === cur.phase)) || find(c => c.met) || [0, 0];
+    this.frame = 0;
+    this.rects = [];
+  }
+  enter() { Sound.playBgm('title'); }
+  tabRect(i) { const n = this.tabs.length, w = Math.min(70, 580 / n); return { x: SCREEN_W / 2 + (i - n / 2) * w + 2, y: 88, w: w - 4, h: 30 }; }
+  setTab(i) {
+    this.tab = i;
+    const c = this.tabs[i].cards;
+    this.sel = Math.max(0, c.findIndex(x => x.met));
+  }
+  update() {
+    this.frame++;
+    menuBG().update();
+    const t0 = this.tab, t = menuMove(this.tab, this.tabs.length, 'left', 'right');
+    if (t !== t0) this.setTab(t);
+    this.tabs.forEach((_, i) => { const r = this.tabRect(i); if (i !== this.tab && Input.tapIn(r.x, r.y, r.w, r.h)) { Sound.se('cursor'); this.setTab(i); } });
+    const cards = this.tabs[this.tab].cards;
+    this.sel = menuMove(this.sel, cards.length);
+    // 面を移した回は、前の面の場所では選ばない
+    const tap = this.tab === t0 ? menuTapIndex(this.rects) : -1;
+    if (tap >= 0) this.sel = tap;
+    if ((Input.pressed('shot') || tap >= 0) && this.frame > 8) {
+      const c = cards[this.sel];
+      if (!c.met) { Sound.se('cancel'); return; }
+      Sound.se('ok');
+      Game.setScene(new GameScene({ difficulty: this.tabs[this.tab].diff, menuDiff: this.diff, character: this.charId, practice: true, spellPractice: true, ...c.opts }));
+    } else if (backPressed()) {
+      Sound.se('cancel');
+      Game.setScene(new StageSelectScene(this.diff, this.charId, STAGE_SELECT_SPELL));
+    }
+  }
+  draw(ctx) {
+    menuBG().draw(ctx);
+    ctx.fillStyle = 'rgba(4,2,16,0.6)';
+    ctx.fillRect(0, 0, SCREEN_W, SCREEN_H);
+    drawHeading(ctx, 'スペルカード練習', 'Spell Practice');
+    ctx.textBaseline = 'middle';
+    ctx.textAlign = 'right';
+    ctx.font = `12px ${FONT_JP}`;
+    ctx.fillStyle = '#d0c8f0';
+    const tab = this.tabs[this.tab];
+    ctx.fillText(`${DIFF_NAMES[tab.diff]}　${CHARA_INFO[this.charId].name}`, SCREEN_W - 40, 30);
+    this.tabs.forEach((t, i) => {
+      const r = this.tabRect(i), on = i === this.tab, any = t.cards.some(c => c.met);
+      ctx.fillStyle = on ? 'rgba(60,40,120,0.85)' : 'rgba(20,14,50,0.6)';
+      ctx.fillRect(r.x, r.y, r.w, r.h);
+      ctx.strokeStyle = on ? '#ffe08a' : 'rgba(255,255,255,0.18)';
+      ctx.lineWidth = on ? 1.5 : 1;
+      ctx.strokeRect(r.x + 0.5, r.y + 0.5, r.w - 1, r.h - 1);
+      ctx.textAlign = 'center';
+      ctx.font = `${on ? 700 : 500} 15px ${FONT_JP}`;
+      ctx.fillStyle = on ? '#fff3c8' : any ? '#e2dcff' : '#7a749c';
+      ctx.fillText(t.label, r.x + r.w / 2, r.y + r.h / 2 + 1);
+    });
+    ctx.fillStyle = 'rgba(8,4,28,0.45)'; // 一覧の下地（家並みや雲の上でも読めるように）
+    ctx.fillRect(32, 122, 576, 274);
+    ctx.textAlign = 'center';
+    ctx.font = `12px ${FONT_JP}`;
+    ctx.fillStyle = '#d0c8f0';
+    ctx.fillText('練習', 470, 134);
+    ctx.fillText('本編', 556, 134);
+    ctx.textAlign = 'right';
+    ctx.font = `10px ${FONT_JP}`;
+    ctx.fillText('取得 / 挑戦', 432, 134);
+    const items = tab.cards.map(c => (c.met ? c.name : { label: '？？？？？？', disabled: true }));
+    this.rects = drawMenuList(ctx, items, this.sel, 74, SPELL_ROW_Y, SPELL_ROW_GAP, { size: 17, hitW: 566, maxW: 320 });
+    tab.cards.forEach((c, i) => {
+      if (!c.met) return;
+      const y = SPELL_ROW_Y + i * SPELL_ROW_GAP, on = i === this.sel;
+      if (c.main.got + c.prac.got > 0) { ctx.save(); ctx.translate(424, y); ctx.fillStyle = '#ffd860'; starPath(ctx, 6, 2.6); ctx.fill(); ctx.restore(); }
+      ctx.textAlign = 'center';
+      ctx.font = `600 14px ${FONT_NUM}`;
+      [[c.prac, 470], [c.main, 556]].forEach(([h, x]) => strokeText(ctx, `${h.got} / ${h.tried}`, x, y, h.got ? '#ffe8a0' : on ? '#ffffff' : '#c8c0e8', 'rgba(18,10,44,0.92)', 3));
+    });
+    const c = tab.cards[this.sel];
+    ctx.textAlign = 'center';
+    ctx.font = `13px ${FONT_JP}`;
+    ctx.fillStyle = '#e8d8b0';
+    ctx.fillText(!c.met ? 'まだ会ったことのないスペルカードです' : `${c.mid ? '中ボス' : CHARA_INFO[c.boss].name}${c.survival ? '　耐久：時間まで避けきると取得' : ''}`, SCREEN_W / 2, 414);
+    ctx.font = `12px ${FONT_JP}`;
+    ctx.fillStyle = 'rgba(220,210,255,0.8)';
+    ctx.fillText('残機なし・ボムなし。被弾したらそこで終わりです', SCREEN_W / 2, 436);
+    ctx.fillText(Input.isTouch ? '上で面を選び、カードをタップで始める' : '←→：面　↑↓：カード　Z：始める　X：戻る', SCREEN_W / 2, 462);
     drawBackButton(ctx);
   }
 }
@@ -13591,28 +13918,64 @@ class FeedbackScene {
 }
 
 // ------------------------------------------------------------
-//  操作説明とお話
+//  操作説明とお話（2.25.0 から3ページ。1：お話と操作　2：アイテムと霊力　3：スマホとエキストラ）
+//  Z・タップで次のページ（最後のページでは戻る）、←→ でめくる、X・「戻る」でタイトルへ
 // ------------------------------------------------------------
+const MANUAL_PAGES = [['操作説明とお話', 'How to Play'], ['アイテムと霊力', 'Items & Power'], ['スマホとエキストラ', 'Touch & Extra']];
 class ManualScene {
-  constructor() { this.frame = 0; }
+  constructor(page = 0) { this.page = page; this.frame = 0; }
   update() {
     this.frame++;
     menuBG().update();
-    if ((Input.pressed('shot') || backPressed() || (Input.anyTap() && !Input.tapIn(10, 10, 70, 30))) && this.frame > 10) {
+    if (this.frame <= 10) return;
+    const tapped = Input.anyTap() && !Input.tapIn(10, 10, 70, 30), tapPrev = tapped && this.page > 0 && Input.tapIn(0, 0, 200, SCREEN_H);
+    const next = Input.pressed('shot') || (tapped && !tapPrev);
+    const last = this.page === MANUAL_PAGES.length - 1;
+    if (backPressed() || (next && last)) {
       Sound.se('cancel');
       Game.setScene(new TitleScene('manual'));
-    }
+    } else if (next || (Input.pressed('right') && !last)) { this.page++; Sound.se('cursor'); }
+    else if (tapPrev || (Input.pressed('left') && this.page > 0)) { this.page--; Sound.se('cursor'); }
+  }
+  // 見出し
+  head(ctx, text, x, y) {
+    ctx.font = `700 15px ${FONT_JP}`;
+    ctx.fillStyle = '#ffe8b0';
+    ctx.fillText(`― ${text} ―`, x, y);
+  }
+  // 1行ずつの説明（[見出しの語, 説明]。語が '' なら前の行の続き）
+  rows(ctx, list, x, y, gap, dx, size = 13) {
+    ctx.font = `${size}px ${FONT_JP}`;
+    list.forEach(([k, v], i) => {
+      ctx.fillStyle = '#b8e0ff';
+      ctx.fillText(k, x, y + i * gap);
+      ctx.fillStyle = '#ece6ff';
+      ctx.fillText(v, x + dx, y + i * gap);
+    });
   }
   draw(ctx) {
     menuBG().draw(ctx);
     ctx.fillStyle = 'rgba(6,4,20,0.72)';
     ctx.fillRect(0, 0, SCREEN_W, SCREEN_H);
-    drawHeading(ctx, '操作説明とお話', 'How to Play');
+    drawHeading(ctx, ...MANUAL_PAGES[this.page]);
     ctx.textAlign = 'left';
     ctx.textBaseline = 'top';
-    ctx.font = `700 15px ${FONT_JP}`;
-    ctx.fillStyle = '#ffe8b0';
-    ctx.fillText('― お話 ―', 40, 96);
+    [this.drawStory, this.drawItems, this.drawTouch][this.page].call(this, ctx);
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    // ページの印と案内
+    MANUAL_PAGES.forEach((_, i) => {
+      ctx.fillStyle = i === this.page ? '#ffe08a' : 'rgba(220,210,255,0.35)';
+      ctx.beginPath(); ctx.arc(SCREEN_W / 2 + (i - 1) * 18, 442, 4, 0, TAU); ctx.fill();
+    });
+    ctx.font = `12px ${FONT_JP}`;
+    ctx.fillStyle = 'rgba(220,210,255,0.8)';
+    const last = this.page === MANUAL_PAGES.length - 1;
+    ctx.fillText(Input.isTouch ? (last ? 'タップで戻る' : 'タップで次のページ') : `←→：ページ　Z：${last ? '戻る' : '次へ'}　X：戻る`, SCREEN_W / 2, 462);
+    drawBackButton(ctx);
+  }
+  drawStory(ctx) {
+    this.head(ctx, 'お話', 40, 96);
     ctx.font = `13px ${FONT_JP}`;
     ctx.fillStyle = '#ece6ff';
     let y = 122;
@@ -13620,10 +13983,8 @@ class ManualScene {
       for (const ln of wrapText(ctx, para, 250)) { ctx.fillText(ln, 40, y); y += 20; }
       y += 6;
     }
-    ctx.font = `700 15px ${FONT_JP}`;
-    ctx.fillStyle = '#ffe8b0';
-    ctx.fillText('― 操作 ―', 330, 96);
-    const rows = [
+    this.head(ctx, '操作', 330, 96);
+    this.rows(ctx, [
       ['↑↓←→', '移動'],
       ['Z', 'ショット／決定'],
       ['X', 'ボム／戻る'],
@@ -13632,31 +13993,87 @@ class ManualScene {
       ['Ctrl', '会話スキップ'],
       ['M', '音のオン／オフ'],
       ['タッチ', 'ドラッグで移動・自動ショット'],
-    ];
-    ctx.font = `13px ${FONT_JP}`;
-    rows.forEach(([k, v], i) => {
-      ctx.fillStyle = '#b8e0ff';
-      ctx.fillText(k, 330, 122 + i * 21);
-      ctx.fillStyle = '#ece6ff';
-      ctx.fillText(v, 400, 122 + i * 21);
-    });
-    ctx.font = `700 15px ${FONT_JP}`;
-    ctx.fillStyle = '#ffe8b0';
-    ctx.fillText('― システム ―', 330, 300);
+    ], 330, 122, 21, 70);
+    this.head(ctx, 'システム', 330, 300);
     ctx.font = `12px ${FONT_JP}`;
     ctx.fillStyle = '#ece6ff';
-    const sys = [
+    [
       '当たり判定は自機の中心の小さな点だけ。',
       '弾にかすると「グレイズ」で得点が入ります。',
       '被弾直後にボムを押すと、喰らいボムで助かります。',
       '画面上部に行くとアイテムを自動回収。',
       '「点」アイテムを集めると残機が増えます。',
+    ].forEach((s, i) => ctx.fillText(s, 330, 324 + i * 19));
+  }
+  drawItems(ctx) {
+    this.head(ctx, 'アイテム', 40, 96);
+    const items = [
+      ['power', '霊力が 0.05 上がる'], ['bigpower', '霊力が 1.00 上がる'], ['full', '霊力が最大になる'],
+      ['point', '得点。上のほうで取るほど高い'], ['bomb', 'ボムが 1 つ増える'], ['star', '消えた弾が変わった小さな得点'],
     ];
-    sys.forEach((s, i) => ctx.fillText(s, 330, 324 + i * 19));
-    ctx.textAlign = 'center';
-    ctx.textBaseline = 'middle';
-    ctx.fillStyle = 'rgba(220,210,255,0.8)';
-    ctx.fillText(Input.isTouch ? 'タップで戻る' : 'Z / X で戻る', SCREEN_W / 2, 462);
+    items.forEach(([type, text], i) => {
+      const spr = getItemSprite(type), s = (spr.width / SPR) * 1.2, y = 132 + i * 29;
+      ctx.drawImage(spr, 54 - s / 2, y - s / 2, s, s);
+      ctx.font = `13px ${FONT_JP}`;
+      ctx.fillStyle = '#ece6ff';
+      ctx.fillText(text, 78, y - 7);
+    });
+    this.head(ctx, '残機', 40, 318);
+    this.rows(ctx, [['点を', `${EXTEND_POINTS.join('・')} 個`], ['', '集めるたびに 1 つ増える']], 40, 344, 20, 40);
+    this.head(ctx, '霊力', 330, 96);
+    ctx.font = `13px ${FONT_JP}`;
+    ctx.fillStyle = '#ece6ff';
+    ['1.00 ごとに、いっしょに撃つ玉が増える（4 つまで）。', '最大になった瞬間、画面の弾が消える。', '被弾すると 0.50 下がる。'].forEach((s, i) => ctx.fillText(s, 330, 122 + i * 20, 292));
+    this.head(ctx, '高速と低速', 330, 200);
+    const kinds = PLAYER_IDS.flatMap(id => PLAYER_TYPES[id].shotDesc.map((s, k) => [k ? '' : CHARA_INFO[id].name, s]));
+    this.rows(ctx, kinds, 330, 226, 20, 74, 12);
+    this.head(ctx, 'スペルカード', 330, 326);
+    ctx.font = `13px ${FONT_JP}`;
+    ctx.fillStyle = '#ece6ff';
+    ['被弾もボムもなしで倒すと「取得」になり、', '大きなボーナスが入る。', '「耐久」のスペルは、時間まで避けきれば取得。'].forEach((s, i) => ctx.fillText(s, 330, 352 + i * 20, 292));
+  }
+  drawTouch(ctx) {
+    this.head(ctx, 'スマホ・タブレット', 40, 96);
+    this.rows(ctx, [
+      ['移動', 'なぞった向きと長さに合わせて動く'], // 実際は長さの 1.25 倍（低速は 0.75 倍）
+      ['', '指は自機の上になくてよい'],
+      ['ショット', '触れているあいだ自動で撃つ'],
+      ['', '指を離すと止まる'],
+      ['ボム', 'ボタンを 1 回タップ'],
+      ['低速', '押すたびに、低速と高速が入れかわる'],
+      ['II', '一時停止'],
+      ['余白', '画面の外をなぞっても動かせる'],
+    ], 40, 124, 23, 66);
+    this.head(ctx, '練習するとき', 40, 326);
+    ctx.font = `13px ${FONT_JP}`;
+    ctx.fillStyle = '#ece6ff';
+    ['プラクティスでは、面を 1 つだけ遊べる。', 'その中の「スペルカード練習」では、会ったことのある', 'スペルカードを 1 枚ずつ、何度でも試せる。'].forEach((s, i) => ctx.fillText(s, 40, 352 + i * 20, 280));
+    this.head(ctx, 'エキストラの「方違え」', 350, 96);
+    // 方位盤の見本（北が凶方、東が次の凶方）
+    const cx = 400, cy = 176, r = 34;
+    ctx.save();
+    ctx.translate(cx, cy);
+    ctx.fillStyle = 'rgba(28,18,8,0.8)';
+    ctx.beginPath(); ctx.arc(0, 0, r + 5, 0, TAU); ctx.fill();
+    [[0, 'rgba(255,90,40,0.9)'], [2, 'rgba(255,220,120,0.45)']].forEach(([i, col]) => {
+      const a = dirAngle(i);
+      ctx.fillStyle = col;
+      ctx.beginPath(); ctx.moveTo(0, 0); ctx.arc(0, 0, r, a - Math.PI / 8, a + Math.PI / 8); ctx.closePath(); ctx.fill();
+    });
+    ctx.strokeStyle = 'rgba(255,215,120,0.8)';
+    ctx.lineWidth = 1.2;
+    ctx.beginPath(); ctx.arc(0, 0, r, 0, TAU);
+    for (let i = 0; i < 8; i++) { const a = dirAngle(i); ctx.moveTo(Math.cos(a) * 7, Math.sin(a) * 7); ctx.lineTo(Math.cos(a) * r, Math.sin(a) * r); }
+    ctx.stroke();
+    ctx.font = `700 12px ${FONT_JP}`;
+    ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+    ctx.fillStyle = '#fff4d0';
+    ['北', '東', '南', '西'].forEach((ch, j) => { const a = dirAngle(j * 2); ctx.fillText(ch, Math.cos(a) * (r - 10), Math.sin(a) * (r - 10)); });
+    ctx.restore();
+    this.rows(ctx, [['赤', 'いまの凶方'], ['金', '次の凶方']], 454, 156, 24, 26);
+    ctx.font = `13px ${FONT_JP}`;
+    ctx.fillStyle = '#ece6ff';
+    ['赤く光る方角（凶方）へ向かって動くと', '「祟り」がたまり、そちらの画面の端から', '自機をねらう弾が飛んでくる。', '', 'ほかの方角へ動くか、止まれば静まる。', '回りこんで避けるのが、方違え。'].forEach((s, i) => ctx.fillText(s, 350, 232 + i * 21, 272));
   }
 }
 
@@ -13915,6 +14332,11 @@ class ResultScene {
       ['グレイズ', String(g.graze)],
       ['コンティニュー', String(g.continues)],
     ];
+    // 表の下地（雲や家並みの上でも読めるように、左右がとける帯）
+    const band = ctx.createLinearGradient(110, 0, 530, 0);
+    band.addColorStop(0, 'rgba(8,4,24,0)'); band.addColorStop(0.12, 'rgba(8,4,24,0.62)'); band.addColorStop(0.88, 'rgba(8,4,24,0.62)'); band.addColorStop(1, 'rgba(8,4,24,0)');
+    ctx.fillStyle = band;
+    ctx.fillRect(110, 102, 420, rows.length * 28 + 8);
     rows.forEach(([k, v], i) => {
       const y = 120 + i * 28;
       ctx.textAlign = 'left';
@@ -13929,7 +14351,7 @@ class ResultScene {
     ctx.textAlign = 'center';
     if (this.newRecord) { // 題と表のあいだ
       ctx.font = `800 16px ${FONT_JP}`;
-      strokeText(ctx, '★ ハイスコア更新！ ★', SCREEN_W / 2, 94, '#ffe070', 'rgba(0,0,0,0.8)', 3);
+      strokeText(ctx, '★ ハイスコア更新！ ★', SCREEN_W / 2, 91, '#ffe070', 'rgba(0,0,0,0.8)', 3);
     }
     this.rects = drawMenuList(ctx, this.items, this.sel, SCREEN_W / 2, 384, 30, { size: 18, align: 'center', shift: 0, hitH: 30 });
     // エキストラの解放（本編をクリアしたときだけなので、項目は「タイトルへ」1つ）。エキストラの面がまだないときは、解放したことだけを知らせる
@@ -13941,7 +14363,7 @@ class ResultScene {
     ctx.textAlign = 'center';
     ctx.font = `12px ${FONT_JP}`;
     ctx.fillStyle = 'rgba(220,210,255,0.8)';
-    ctx.fillText(Input.isTouch ? 'タップで選択' : '↑↓：選択　Z：決定', SCREEN_W / 2, 470);
+    ctx.fillText(Input.isTouch ? 'タップで選択' : this.items.length > 1 ? '↑↓：選択　Z：決定' : 'Z：決定', SCREEN_W / 2, 470);
   }
 }
 
@@ -14225,7 +14647,7 @@ const Game = {
   // 画面が揺れているあいだは、描くたびに位置が変わる
   get shaking() {
     const s = this.scene;
-    return s instanceof GameScene && (s.shake > 0 || !!(s.bg && s.bg.rumble > 0));
+    return s instanceof GameScene && !s.halted && (s.shake > 0 || !!(s.bg && s.bg.rumble > 0));
   },
 
   setScene(s) {
@@ -14236,6 +14658,7 @@ const Game = {
     if (Sound.duck !== 1) { Sound.duck = 1; Sound.applyVolume(); }
     this.fade = 1;
     this.needDraw = true;
+    Input.dropMove(); // 前の画面でなぞったぶんを、次の画面に持ちこまない
     if (s.enter) s.enter();
   },
 
@@ -14288,14 +14711,18 @@ const Game = {
     const cssW = Math.floor(v.w * s), cssH = Math.floor(v.h * s);
     this.canvas.style.width = cssW + 'px';
     this.canvas.style.height = cssH + 'px';
-    // 縦持ち：上に寄せて、余りは下に（指でなぞる場所）。左上の隠しボタン（高さ32px）には、余りがあればかからないように下げる
-    this.canvas.style.marginTop = tall ? `${clamp(availH - cssH, 0, 32)}px` : '';
+    // 縦持ち：上に寄せて、余りは下に（指でなぞる場所）。左上の隠しボタン（高さ32px）には、余りがあればかからないように下げる。
+    // 余りが足りずに重なるときは、遊んでいるあいだだけ隠しボタンを押せなくする（タイトルなどでは押せる）
+    const gap = clamp(availH - cssH, 0, 32);
+    this.canvas.style.marginTop = tall ? `${gap}px` : '';
+    document.body.classList.toggle('tall-tight', tall && gap < 32);
     const dpr = Math.min(window.devicePixelRatio || 1, 2);
     const k = Math.min(s * dpr, 2.5);
     this.canvas.width = Math.round(v.w * k);
     this.canvas.height = Math.round(v.h * k);
     this.scale = this.canvas.width / v.w;
     this.needDraw = true; // キャンバスの大きさを変えると中身が消える
+    Input.dropMove();     // 指の前の位置は、変わる前の座標なので使わない
   },
 };
 
@@ -14319,12 +14746,15 @@ function bootGame() {
   // ウェブフォントが届く前に描いた絵（アイテムの「P」「点」、干支の弾など）は代わりの字形のままなので、届いたら作り直す
   if (document.fonts && document.fonts.addEventListener) document.fonts.addEventListener('loadingdone', () => { spriteCache.clear(); panelCache.key = ''; });
   document.addEventListener('visibilitychange', () => {
-    if (document.hidden && Game.scene instanceof GameScene && !Game.scene.paused && !Game.scene.continueMenu) Game.scene.openPause();
+    if (document.hidden && Game.scene instanceof GameScene && !Game.scene.halted) Game.scene.openPause();
   });
 
   const start = document.getElementById('start');
   const begin = () => {
-    if (start) start.hidden = true;
+    if (start && !start.hidden) {
+      start.hidden = true;
+      if (Game.scene instanceof TitleScene) Game.scene.hold = TITLE_HOLD; // 開始のために押したキー・タップで、項目まで選ばれないように
+    }
     Sound.unlock();
     canvas.focus();
   };
