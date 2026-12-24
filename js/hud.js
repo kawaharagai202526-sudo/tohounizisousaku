@@ -138,9 +138,12 @@ function drawTouchButtons(ctx, list) {
 // 画面の大きさ・映す範囲（横・縦）・難易度・遊び方・タッチの表示・パーティーの有無が変わったときと、字が届いたときに作り直す
 const panelCache = { key: '', canvas: null };
 
+// 難易度の下に出す、遊び方の名前（本編・エキストラは出さない）
+function playKindLabel(g) { return g.chokotto ? 'ちょこっとプレイ' : g.spellPractice ? 'スペルカード練習' : g.practice ? 'プラクティス' : ''; }
+
 function getPanelCache(g) {
   const tall = Game.view === VIEW_TALL;
-  const key = [Game.canvas.width, Game.canvas.height, tall, DIFF, g.chokotto ? 'c' : g.practice ? 'p' : '', Input.isTouch, Party.active].join();
+  const key = [Game.canvas.width, Game.canvas.height, tall, DIFF, playKindLabel(g), Input.isTouch, Party.active].join();
   if (key === panelCache.key) return panelCache.canvas;
   const c = panelCache.canvas || makeCanvas(1, 1);
   c.width = Game.canvas.width; // 大きさを入れなおすと中身が消える
@@ -177,10 +180,10 @@ function drawWidePanelBase(ctx, g) {
   ctx.font = `italic 700 22px ${FONT_EN}`;
   ctx.textAlign = 'center';
   strokeText(ctx, DIFF_NAMES[DIFF], 522, 38, DIFF_COLORS[DIFF], 'rgba(0,0,0,0.8)', 3);
-  if (g.practice || g.chokotto) {
+  if (playKindLabel(g)) {
     ctx.font = `12px ${FONT_JP}`;
     ctx.fillStyle = '#b8a8e0';
-    ctx.fillText(g.chokotto ? '― ちょこっとプレイ ―' : '― プラクティス ―', 522, 58);
+    ctx.fillText(`― ${playKindLabel(g)} ―`, 522, 58);
   }
 
   ctx.font = `600 14px ${FONT_JP}`;
@@ -205,11 +208,11 @@ function drawTallPanelBase(ctx, g) {
   ctx.font = `italic 700 18px ${FONT_EN}`;
   ctx.textAlign = 'left';
   strokeText(ctx, DIFF_NAMES[DIFF], xL, rows[0], DIFF_COLORS[DIFF], 'rgba(0,0,0,0.8)', 3);
-  if (g.practice || g.chokotto) {
+  if (playKindLabel(g)) {
     ctx.font = `10px ${FONT_JP}`;
     ctx.textAlign = 'right';
     ctx.fillStyle = '#b8a8e0';
-    ctx.fillText(g.chokotto ? 'ちょこっとプレイ' : 'プラクティス', vL, rows[0]);
+    ctx.fillText(playKindLabel(g), vL, rows[0]);
   }
   ctx.font = `600 12px ${FONT_JP}`;
   ctx.textAlign = 'left';

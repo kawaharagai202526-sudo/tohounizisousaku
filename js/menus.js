@@ -340,26 +340,31 @@ class CharacterScene {
 // ------------------------------------------------------------
 //  プラクティスのステージ選択
 //  本編の MAIN_STAGE_COUNT 面を並べる。まだ STAGES にない面は「準備中」で選べない
+//  いちばん下の「スペルカード練習」（2.25.0）は、会ったことのあるスペルカードを1枚ずつ練習する画面（SpellSelectScene）へ
 // ------------------------------------------------------------
+const STAGE_SELECT_SPELL = MAIN_STAGE_COUNT; // 「スペルカード練習」の番号（面のあと）
 class StageSelectScene {
-  constructor(diff, charId) {
+  constructor(diff, charId, sel) {
     this.diff = diff;
     this.charId = charId;
+    this.anySpell = spellPracticeTabs(diff).some(t => t.cards.some(c => SpellHistory.met(c.name, t.diff)));
     // 前に選んだ面から始める（記録がないときや範囲の外は1面）
     const last = Store.get('lastStage', 0);
-    this.sel = Number.isInteger(last) && last >= 0 && last < MAIN_STAGE_COUNT ? last : 0;
+    this.sel = sel ?? (Number.isInteger(last) && last >= 0 && last < MAIN_STAGE_COUNT ? last : 0);
     this.frame = 0;
     this.rects = [];
   }
   update() {
     this.frame++;
     menuBG().update();
-    this.sel = menuMove(this.sel, MAIN_STAGE_COUNT);
+    this.sel = menuMove(this.sel, MAIN_STAGE_COUNT + 1);
     const tap = menuTapIndex(this.rects);
     if (tap >= 0) this.sel = tap;
     if ((Input.pressed('shot') || tap >= 0) && this.frame > 8) {
-      if (!STAGES[this.sel]) { Sound.se('cancel'); return; }
+      const spell = this.sel === STAGE_SELECT_SPELL;
+      if (spell ? !this.anySpell : !STAGES[this.sel]) { Sound.se('cancel'); return; }
       Sound.se('ok');
+      if (spell) { Game.setScene(new SpellSelectScene(this.diff, this.charId)); return; }
       Store.set('lastStage', this.sel);
       Game.setScene(new GameScene({ difficulty: this.diff, character: this.charId, stage: this.sel, practice: true }));
     } else if (backPressed()) {
@@ -375,14 +380,122 @@ class StageSelectScene {
     const items = Array.from({ length: MAIN_STAGE_COUNT }, (_, i) => (STAGES[i]
       ? `Stage ${i + 1}　${STAGES[i].name}`
       : { label: `Stage ${i + 1}　（準備中）`, disabled: true }));
-    this.rects = drawMenuList(ctx, items, this.sel, 200, 116, 42, { size: 21, hitW: 340 });
-    const st = STAGES[this.sel];
+    items.push({ label: 'スペルカード練習', disabled: !this.anySpell });
+    this.rects = drawMenuList(ctx, items, this.sel, 200, 114, 39, { size: 21, hitW: 340 });
+    const st = STAGES[this.sel], spell = this.sel === STAGE_SELECT_SPELL;
     ctx.textAlign = 'center';
     // 下の家並みと重なるので、暗い縁取りを付ける
     ctx.font = `italic 600 16px ${FONT_EN}`;
-    strokeText(ctx, st ? st.nameEn : 'Coming soon', SCREEN_W / 2, 384, '#d8c89a', 'rgba(18,10,44,0.9)', 3);
+    strokeText(ctx, spell ? 'Spell Practice' : st ? st.nameEn : 'Coming soon', SCREEN_W / 2, 386, '#d8c89a', 'rgba(18,10,44,0.9)', 3);
     ctx.font = `12px ${FONT_JP}`;
-    strokeText(ctx, st ? `開始時の霊力：${(PRACTICE_POWER[this.sel] / 100).toFixed(2)}` : 'この面はまだ遊べません', SCREEN_W / 2, 410, '#c8c0e8', 'rgba(18,10,44,0.9)', 3);
+    strokeText(ctx, spell ? (this.anySpell ? '会ったことのあるスペルカードを、1枚ずつ練習できます' : 'この難易度で会ったスペルカードが、まだありません')
+      : st ? `開始時の霊力：${(PRACTICE_POWER[this.sel] / 100).toFixed(2)}` : 'この面はまだ遊べません', SCREEN_W / 2, 410, '#c8c0e8', 'rgba(18,10,44,0.9)', 3);
+    drawBackButton(ctx);
+  }
+}
+
+// ------------------------------------------------------------
+//  スペルカード練習のカード選び（2.25.0。ユーザーの許可「プラクティスの中にスペルカード練習を足してよい」）
+//  上に面のタブ、下にその面のカード。本編などで会ったことのあるカードだけ選べる（どちらの自機で会ってもよい。会ったかどうかは難易度ごと）
+//  cur：はじめに選んでおくカード（GameScene の opts.bossTest）
+// ------------------------------------------------------------
+const SPELL_ROW_Y = 158, SPELL_ROW_GAP = 31;
+class SpellSelectScene {
+  constructor(diff, charId, cur = null) {
+    this.diff = diff;
+    this.charId = charId;
+    this.tabs = spellPracticeTabs(diff);
+    for (const t of this.tabs) for (const c of t.cards) {
+      c.met = SpellHistory.met(c.name, t.diff);
+      c.main = SpellHistory.get(c.name, 'spells', t.diff, charId);
+      c.prac = SpellHistory.get(c.name, 'spellsPractice', t.diff, charId);
+    }
+    // 前に選んだカード → なければ、会ったことのある最初のカード
+    const find = f => { for (let t = 0; t < this.tabs.length; t++) { const i = this.tabs[t].cards.findIndex(f); if (i >= 0) return [t, i]; } return null; };
+    [this.tab, this.sel] = (cur && find(c => c.boss === cur.id && c.opts.bossTest.phase === cur.phase)) || find(c => c.met) || [0, 0];
+    this.frame = 0;
+    this.rects = [];
+  }
+  enter() { Sound.playBgm('title'); }
+  tabRect(i) { const n = this.tabs.length, w = Math.min(70, 580 / n); return { x: SCREEN_W / 2 + (i - n / 2) * w + 2, y: 88, w: w - 4, h: 30 }; }
+  setTab(i) {
+    this.tab = i;
+    const c = this.tabs[i].cards;
+    this.sel = Math.max(0, c.findIndex(x => x.met));
+  }
+  update() {
+    this.frame++;
+    menuBG().update();
+    const t0 = this.tab, t = menuMove(this.tab, this.tabs.length, 'left', 'right');
+    if (t !== t0) this.setTab(t);
+    this.tabs.forEach((_, i) => { const r = this.tabRect(i); if (i !== this.tab && Input.tapIn(r.x, r.y, r.w, r.h)) { Sound.se('cursor'); this.setTab(i); } });
+    const cards = this.tabs[this.tab].cards;
+    this.sel = menuMove(this.sel, cards.length);
+    // 面を移した回は、前の面の場所では選ばない
+    const tap = this.tab === t0 ? menuTapIndex(this.rects) : -1;
+    if (tap >= 0) this.sel = tap;
+    if ((Input.pressed('shot') || tap >= 0) && this.frame > 8) {
+      const c = cards[this.sel];
+      if (!c.met) { Sound.se('cancel'); return; }
+      Sound.se('ok');
+      Game.setScene(new GameScene({ difficulty: this.tabs[this.tab].diff, menuDiff: this.diff, character: this.charId, practice: true, spellPractice: true, ...c.opts }));
+    } else if (backPressed()) {
+      Sound.se('cancel');
+      Game.setScene(new StageSelectScene(this.diff, this.charId, STAGE_SELECT_SPELL));
+    }
+  }
+  draw(ctx) {
+    menuBG().draw(ctx);
+    ctx.fillStyle = 'rgba(4,2,16,0.6)';
+    ctx.fillRect(0, 0, SCREEN_W, SCREEN_H);
+    drawHeading(ctx, 'スペルカード練習', 'Spell Practice');
+    ctx.textBaseline = 'middle';
+    ctx.textAlign = 'right';
+    ctx.font = `12px ${FONT_JP}`;
+    ctx.fillStyle = '#d0c8f0';
+    const tab = this.tabs[this.tab];
+    ctx.fillText(`${DIFF_NAMES[tab.diff]}　${CHARA_INFO[this.charId].name}`, SCREEN_W - 40, 30);
+    this.tabs.forEach((t, i) => {
+      const r = this.tabRect(i), on = i === this.tab, any = t.cards.some(c => c.met);
+      ctx.fillStyle = on ? 'rgba(60,40,120,0.85)' : 'rgba(20,14,50,0.6)';
+      ctx.fillRect(r.x, r.y, r.w, r.h);
+      ctx.strokeStyle = on ? '#ffe08a' : 'rgba(255,255,255,0.18)';
+      ctx.lineWidth = on ? 1.5 : 1;
+      ctx.strokeRect(r.x + 0.5, r.y + 0.5, r.w - 1, r.h - 1);
+      ctx.textAlign = 'center';
+      ctx.font = `${on ? 700 : 500} 15px ${FONT_JP}`;
+      ctx.fillStyle = on ? '#fff3c8' : any ? '#e2dcff' : '#7a749c';
+      ctx.fillText(t.label, r.x + r.w / 2, r.y + r.h / 2 + 1);
+    });
+    ctx.fillStyle = 'rgba(8,4,28,0.45)'; // 一覧の下地（家並みや雲の上でも読めるように）
+    ctx.fillRect(32, 122, 576, 274);
+    ctx.textAlign = 'center';
+    ctx.font = `12px ${FONT_JP}`;
+    ctx.fillStyle = '#d0c8f0';
+    ctx.fillText('練習', 470, 134);
+    ctx.fillText('本編', 556, 134);
+    ctx.textAlign = 'right';
+    ctx.font = `10px ${FONT_JP}`;
+    ctx.fillText('取得 / 挑戦', 432, 134);
+    const items = tab.cards.map(c => (c.met ? c.name : { label: '？？？？？？', disabled: true }));
+    this.rects = drawMenuList(ctx, items, this.sel, 74, SPELL_ROW_Y, SPELL_ROW_GAP, { size: 17, hitW: 566, maxW: 320 });
+    tab.cards.forEach((c, i) => {
+      if (!c.met) return;
+      const y = SPELL_ROW_Y + i * SPELL_ROW_GAP, on = i === this.sel;
+      if (c.main.got + c.prac.got > 0) { ctx.save(); ctx.translate(424, y); ctx.fillStyle = '#ffd860'; starPath(ctx, 6, 2.6); ctx.fill(); ctx.restore(); }
+      ctx.textAlign = 'center';
+      ctx.font = `600 14px ${FONT_NUM}`;
+      [[c.prac, 470], [c.main, 556]].forEach(([h, x]) => strokeText(ctx, `${h.got} / ${h.tried}`, x, y, h.got ? '#ffe8a0' : on ? '#ffffff' : '#c8c0e8', 'rgba(18,10,44,0.92)', 3));
+    });
+    const c = tab.cards[this.sel];
+    ctx.textAlign = 'center';
+    ctx.font = `13px ${FONT_JP}`;
+    ctx.fillStyle = '#e8d8b0';
+    ctx.fillText(!c.met ? 'まだ会ったことのないスペルカードです' : `${c.mid ? '中ボス' : CHARA_INFO[c.boss].name}${c.survival ? '　耐久：時間まで避けきると取得' : ''}`, SCREEN_W / 2, 414);
+    ctx.font = `12px ${FONT_JP}`;
+    ctx.fillStyle = 'rgba(220,210,255,0.8)';
+    ctx.fillText('残機なし・ボムなし。被弾したらそこで終わりです', SCREEN_W / 2, 436);
+    ctx.fillText(Input.isTouch ? '上で面を選び、カードをタップで始める' : '←→：面　↑↓：カード　Z：始める　X：戻る', SCREEN_W / 2, 462);
     drawBackButton(ctx);
   }
 }

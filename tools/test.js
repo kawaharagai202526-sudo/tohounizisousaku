@@ -2241,6 +2241,122 @@ test('2.25.0：エンドロールは、画面の外の余白を押している�
   });
 }, { noPage: true });
 
+test('2.25.0：スペルカード練習は、会ったカードだけ選べる（難易度ごと・どちらの自機でもよい）。一覧の名前と番号が合っている', async ({ page }) => {
+  const r = await page.evaluate(() => {
+    const press = a => { Input.just[a] = true; T.step(1); T.step(1); };
+    const put = (diff, id, name) => { SpellHistory.data.spells[`${diff}:${id}:${name}`] = { got: 0, tried: 1 }; };
+    const stage = () => { Game.setScene(new StageSelectScene(1, PLAYER_IDS[0], STAGE_SELECT_SPELL)); T.step(10); press('shot'); return Game.scene.constructor.name; };
+    const out = {};
+    out.none = stage();
+    put(2, PLAYER_IDS[0], '瓦符「鬼の視線」'); out.otherDiff = stage();  // 難易度がちがう
+    put(1, PLAYER_IDS[1], '屋符「屋根の上から失礼」'); out.met = stage(); // もう1人の自機で会った
+    const s = Game.scene;
+    out.first = s.tabs[s.tab].cards[s.sel].name;
+    T.step(10); press('up'); press('shot'); out.unmet = Game.scene === s; // 会っていないカードでは始まらない
+    press('down'); press('shot'); out.start = [G.spellPractice, G.practiceCard === out.first, G.lives, G.bombs, G.power, G.titleItem].join();
+    T.step(120); out.name = G.spell && G.spell.name;
+    out.last = Store.get('lastStage', 'なし');
+    // 全難易度：一覧の番号のカードが、本当にその名前のスペルカードか・その難易度の全カードがのっているか
+    out.bad = [];
+    for (let d = 0; d < 4; d++) {
+      const tabs = spellPracticeTabs(d);
+      for (const t of tabs) for (const c of t.cards) {
+        const st = (c.opts.extra ? EXTRA_STAGES : STAGES)[c.opts.stage], b = st.bosses.find(b => b.id === c.boss);
+        const ph = b.phases.filter(ph => t.diff >= (ph.minDiff || 0))[c.opts.bossTest.phase - 1];
+        if (!ph || ph.type !== 'spell' || ph.name !== c.name) out.bad.push(`${d} ${c.name}`);
+        if (t.cards.length > SPELL_TAB_ROWS) out.bad.push(`${t.label} が多すぎる`);
+      }
+      const all = allStages().reduce((n, { st, extra }) => n + (st.bosses || []).reduce((m, b) => m + b.phases.filter(ph => ph.type === 'spell' && (extra ? EXTRA_DIFF : d) >= (ph.minDiff || 0)).length, 0), 0);
+      if (tabs.reduce((n, t) => n + t.cards.length, 0) !== all) out.bad.push(`${d} の枚数`);
+    }
+    return out;
+  });
+  assert(r.none === 'StageSelectScene' && r.otherDiff === 'StageSelectScene' && r.met === 'SpellSelectScene', `入り口: ${JSON.stringify(r)}`);
+  assert(r.first === '屋符「屋根の上から失礼」' && r.unmet && r.name === r.first, `カード: ${JSON.stringify(r)}`);
+  assert(r.start === 'true,true,0,0,400,practice' && r.last === 'なし', `始めたとき: ${JSON.stringify(r)}`);
+  assert(!r.bad.length, `一覧: ${r.bad}`);
+});
+
+test('2.25.0：スペルカード練習は、取っても被弾してもその場で項目が出て、本編の記録を変えない（もう一度では曲が続く）', async ({ page }) => {
+  const r = await page.evaluate(() => {
+    const press = a => { Input.just[a] = true; T.step(1); T.step(1); };
+    const id = PLAYER_IDS[0], name = '瓦符「鬼の視線」';
+    SpellHistory.data.spells[`1:${id}:${name}`] = { got: 0, tried: 3 };
+    Game.setScene(new SpellSelectScene(1, id)); T.step(10); press('shot');
+    const spell = () => { let i = 0; while (!(G.spell && G.spell.frame > 70) && i++ < 600) T.step(1, 60); };
+    const end = () => { let i = 0; while (!G.practiceEnd && i++ < 600) T.step(1, 60); T.step(1); return G.practiceEnd && G.practiceEnd.title; };
+    const out = {};
+    spell();
+    Input.just.bomb = true; T.step(2); out.bomb = [G.bombsUsed, G.spellFailed].join();
+    G.boss.hp = 0; out.got = end();
+    out.rec = JSON.stringify([Store.get('spellsPractice', null), SpellHistory.get(name)]);
+    press('shot'); out.early = !!G.practiceEnd; T.step(25);          // 出てすぐは受けつけない
+    let stops = 0; const stop = Sound.stopBgm.bind(Sound); Sound.stopBgm = (...a) => { stops++; stop(...a); };
+    const g = G; press('shot'); out.again = G !== g && G.spellPractice;
+    spell(); out.stops = stops; Sound.stopBgm = stop;
+    G.player.invuln = 0; G.player.hit(G); out.fail = end();
+    out.rec2 = JSON.stringify([SpellHistory.get(name, 'spellsPractice'), SpellHistory.get(name)]);
+    out.hi = Store.get(`hi_1_${id}`, 0);
+    T.step(25); press('down'); press('shot');
+    out.cards = [Game.scene.constructor.name, Game.scene.tabs[Game.scene.tab].cards[Game.scene.sel].name].join();
+    T.step(10); press('bomb'); out.back = [Game.scene.constructor.name, Game.scene.sel].join();
+    // エキストラのカードからも、もとの難易度の一覧へ戻る
+    const ex = spellPracticeTabs(1).find(t => t.diff === EXTRA_DIFF).cards[1];
+    Game.setScene(new GameScene({ difficulty: EXTRA_DIFF, menuDiff: 1, character: id, practice: true, spellPractice: true, ...ex.opts }));
+    T.step(60); G.openPause(); T.step(10);
+    out.items = G.pauseItems.map(i => i.id).join(); G.pauseSel = 2; press('shot');
+    out.ex = [Game.scene.constructor.name, Game.scene.diff, Game.scene.tabs[Game.scene.tab].cards[Game.scene.sel].name === ex.name].join();
+    return out;
+  });
+  assert(r.bomb === '0,false' && r.got === 'スペルカード取得！' && r.fail === '失敗…', `終わりかた: ${JSON.stringify(r)}`);
+  assert(r.rec === '[{"1:reimu:瓦符「鬼の視線」":{"got":1,"tried":1}},{"got":0,"tried":3}]' && r.rec2 === '[{"got":1,"tried":2},{"got":0,"tried":3}]' && r.hi === 0, `記録: ${JSON.stringify(r)}`);
+  assert(r.early && r.again && r.stops === 0, `もう一度: ${JSON.stringify(r)}`);
+  assert(r.cards === 'SpellSelectScene,瓦符「鬼の視線」' && r.back === 'StageSelectScene,6', `選びなおす: ${JSON.stringify(r)}`);
+  assert(r.items === 'resume,retry,cards,title' && r.ex === 'SpellSelectScene,1,true', `エキストラ: ${JSON.stringify(r)}`);
+});
+
+test('2.25.0：縦持ちのスマホで、指だけでスペルカード練習を始め、「もう一度」とカードの選びなおしまでできる', async ({ browser }) => {
+  await withGame(browser, PHONE_TALL, async ({ page, context }) => {
+    const cdp = await context.newCDPSession(page);
+    const touch = (type, touchPoints) => cdp.send('Input.dispatchTouchEvent', { type, touchPoints });
+    // いまの画面の論理座標をタップする
+    const tapAt = async (x, y) => {
+      const p = await page.evaluate(([x, y]) => { const r = Game.canvas.getBoundingClientRect(), v = Game.view; return { x: r.left + (x - v.x) * r.width / v.w, y: r.top + (y - v.y) * r.height / v.h }; }, [x, y]);
+      await touch('touchStart', [p]);
+      await touch('touchEnd', []);
+      await page.evaluate(() => T.step(2));
+    };
+    const scene = () => page.evaluate(() => Game.scene.constructor.name);
+    // 一覧の i 番目の項目（いまの画面の rects）をタップする
+    const tapItem = async i => tapAt(...await page.evaluate(i => { T.step(20); const r = Game.scene.rects[i]; return [r.x + r.w / 2, r.y + r.h / 2]; }, i));
+    const tapField = i => page.evaluate(i => [FIELD_X + FIELD_W / 2, FIELD_Y + 226 + i * 36], i).then(q => tapAt(...q));
+    await page.evaluate(() => { SpellHistory.data.spells[`1:${PLAYER_IDS[0]}:屋符「屋根の上から失礼」`] = { got: 0, tried: 1 }; Game.setScene(new TitleScene()); });
+    await tapItem(await page.evaluate(() => TITLE_ITEMS.findIndex(it => it.id === 'practice')));
+    await page.evaluate(() => T.step(12));
+    await tapAt(320, 234);       // 難易度：Normal
+    await page.evaluate(() => T.step(12));
+    await tapAt(165, 270);       // 自機：霊夢（はじめから選ばれているので、これで決まる）
+    assert(await scene() === 'StageSelectScene', `指で面の選択まで進めない: ${await scene()}`);
+    await tapItem(await page.evaluate(() => STAGE_SELECT_SPELL));
+    assert(await scene() === 'SpellSelectScene', `指でカードの一覧へ進めない: ${await scene()}`);
+    await tapItem(await page.evaluate(() => Game.scene.sel));
+    const playing = () => page.evaluate(() => { let i = 0; while (!(G.spell && G.spell.frame > 30) && i++ < 900) T.step(1, 60); return [Game.scene.constructor.name, G.spellPractice, Game.view === VIEW_TALL, G.practiceCard, !!G.spell].join(); });
+    const want = 'GameScene,true,true,屋符「屋根の上から失礼」,true';
+    let got = await playing();
+    assert(got === want, `指でカードを始められない: ${got}`);
+    const fail = () => page.evaluate(() => { G.player.invuln = 0; G.player.hit(G); let i = 0; while (!G.practiceEnd && i++ < 900) T.step(1, 60); T.step(25); window.__last = G; return !!G.practiceEnd; });
+    assert(await fail(), '被弾しても終わりの画面が出ない');
+    await tapField(0);           // もう一度
+    assert(await page.evaluate(() => G !== __last), '指で「もう一度」を押せない');
+    got = await playing();
+    assert(got === want, `もう一度で同じカードが始まらない: ${got}`);
+    await tapAt(398, 494);       // II（一時停止）
+    assert(await page.evaluate(() => { T.step(10); return G.paused; }), '指で一時停止できない');
+    await tapField(2);           // カードを選びなおす
+    assert(await scene() === 'SpellSelectScene', `指でカードを選びなおせない: ${await scene()}`);
+  });
+}, { noPage: true });
+
 test('1ファイル版が最新', async () => {
   const { build, out } = require('./build-single.js');
   assert(fs.existsSync(out) && fs.readFileSync(out, 'utf8') === build(), 'dist/zashiki.html が古い。node tools/build-single.js を実行してください');

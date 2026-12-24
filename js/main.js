@@ -123,7 +123,7 @@ function bootGame() {
   // ウェブフォントが届く前に描いた絵（アイテムの「P」「点」、干支の弾など）は代わりの字形のままなので、届いたら作り直す
   if (document.fonts && document.fonts.addEventListener) document.fonts.addEventListener('loadingdone', () => { spriteCache.clear(); panelCache.key = ''; });
   document.addEventListener('visibilitychange', () => {
-    if (document.hidden && Game.scene instanceof GameScene && !Game.scene.paused && !Game.scene.continueMenu) Game.scene.openPause();
+    if (document.hidden && Game.scene instanceof GameScene && !Game.scene.halted) Game.scene.openPause();
   });
 
   const start = document.getElementById('start');

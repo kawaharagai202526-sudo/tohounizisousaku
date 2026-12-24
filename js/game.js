@@ -96,22 +96,24 @@ function* chokottoRoad(g, gen) {
 // ボスの体力の倍率（2.12.0 でユーザーの指定「全体の体力を１０％減らす（特にスペカ中）」。通常攻撃は 10%、スペルカードは 20% 減らした）
 const BOSS_HP_SCALE = { non: 0.9, spell: 0.8 };
 
-// スペルカード取得履歴
+// スペルカード取得履歴。帳面（book）は2つ：'spells'＝本編・プラクティスなど、'spellsPractice'＝スペルカード練習（2.25.0）。
+// 練習で、本編の「History」の数字が増えないように分けてある。スペルカードの名前を変えるときは、両方を書きかえること（js/util.js の migrateSave）
 const SpellHistory = {
-  data: Store.get('spells', {}),
-  key(name) { return `${DIFF}:${G.charId}:${name}`; },
+  data: { spells: Store.get('spells', {}), spellsPractice: Store.get('spellsPractice', {}) },
+  key(name, diff = DIFF, charId = G.charId) { return `${diff}:${charId}:${name}`; },
   // 1枚ぶんの記録。形がおかしいとき（こわれた保存データ）は 0 回から数える
-  get(name) {
-    const d = this.data[this.key(name)], n = v => (Number.isFinite(v) && v > 0 ? Math.floor(v) : 0);
+  get(name, book = 'spells', diff, charId) {
+    const d = this.data[book][this.key(name, diff, charId)], n = v => (Number.isFinite(v) && v > 0 ? Math.floor(v) : 0);
     return { got: n(d && d.got), tried: n(d && d.tried) };
   },
-  bump(name, field) {
-    const k = this.key(name);
-    const d = this.get(name);
+  bump(name, field, book = 'spells') {
+    const d = this.get(name, book);
     d[field]++;
-    this.data[k] = d;
-    Store.set('spells', this.data);
+    this.data[book][this.key(name)] = d;
+    Store.set(book, this.data[book]);
   },
+  // その難易度で、会ったことがあるか（どちらの自機でもよい。スペルカード練習で選べるのは、会ったカードだけ）
+  met(name, diff) { return PLAYER_IDS.some(id => this.get(name, 'spells', diff, id).tried > 0); },
 };
 
 let G = null;
@@ -126,6 +128,29 @@ function allStages() {
 }
 // エキストラステージを遊べるか（はじめから遊べるか、解放ずみか管理者ページのキー「E」で、面のデータもある）
 function extraPlayable() { return EXTRA_STAGES.length > 0 && (EXTRA_UNLOCK.open || Store.get('extraUnlocked', false) || !!Cheats.on.extraOpen); }
+
+// スペルカード練習の一覧（2.25.0）。面ごとのタブ：{ label, diff, cards: [{ name, boss, mid, survival, opts }] }
+//   opts：GameScene に渡す面とカードの番号。phase は「その難易度で出る攻撃だけを数えた番号」（fight と同じ数えかた。スペルカードでない攻撃も数える）
+//   エキストラは枚数が多いので、SPELL_TAB_ROWS 枚までに収まるように分ける
+const SPELL_TAB_ROWS = 8;
+function spellPracticeTabs(diff) {
+  const tabs = [];
+  for (const { st, i, extra } of allStages()) {
+    if (extra && !extraPlayable()) continue;
+    const d = extra ? EXTRA_DIFF : diff, cards = [];
+    for (const b of st.bosses || []) {
+      b.phases.filter(ph => d >= (ph.minDiff || 0)).forEach((ph, k) => {
+        if (ph.type !== 'spell') return;
+        cards.push({ name: ph.name, boss: b.id, mid: !!b.mid, survival: !!ph.survival, opts: { stage: i, extra, bossTest: { id: b.id, phase: k + 1, only: true } } });
+      });
+    }
+    const parts = Math.ceil(cards.length / SPELL_TAB_ROWS), n = Math.ceil(cards.length / parts);
+    for (let p = 0; p < parts; p++) {
+      tabs.push({ label: extra ? `EX${parts > 1 ? ` ${p + 1}` : ''}` : `${i + 1}面`, diff: d, cards: cards.slice(p * n, (p + 1) * n) });
+    }
+  }
+  return tabs;
+}
 
 // 開発用：ボスの攻撃をすぐ試す（プラクティス扱いなので記録されない）
 //   startBossTest({ boss: 'toganoo', phase: 3, diff: 3, char: 'marisa', only: true })
@@ -161,6 +186,8 @@ class GameScene {
     this.opts = opts;
     this.charId = opts.character;
     this.practice = !!opts.practice;
+    this.spellPractice = !!opts.spellPractice; // スペルカード練習（2.25.0。1枚だけ・残機 0・ボムなし。practice も true）
+    this.practiceEnd = null;                   // スペルカード練習が終わったときの項目
     this.chokotto = !!opts.chokotto;           // ちょこっとプレイ（2.22.0）
     this.roadSkip = false;                     // ちょこっとプレイで道中を飛ばしているところ（敵・弾を出さない）
     this.extra = !!opts.extra;                // エキストラステージ
@@ -169,11 +196,11 @@ class GameScene {
     this.score = 0;
     this.hiKey = `hi_${DIFF}_${this.charId}`;
     this.hiScore = Math.max(Store.get(this.hiKey, 0), 1000000);
-    this.initialLives = Settings.lives;
+    this.initialLives = this.spellPractice ? 0 : Settings.lives;
     this.lives = this.initialLives;
-    this.bombs = 3;
+    this.bombs = this.spellPractice ? 0 : 3;
     const startStage = opts.stage || 0;
-    this.power = this.extra ? EXTRA_POWER : this.practice ? PRACTICE_POWER[startStage] : 100;
+    this.power = this.extra || this.spellPractice ? EXTRA_POWER : this.practice ? PRACTICE_POWER[startStage] : 100;
     this.graze = 0;
     this.pointItems = 0;
     this.extendIdx = 0;
@@ -197,11 +224,11 @@ class GameScene {
     this.startStage(startStage);
   }
 
-  // 進んでいないあいだ（一時停止・コンティニューの画面）。画面の揺れも止める
-  get halted() { return this.paused || !!this.continueMenu; }
+  // 進んでいないあいだ（一時停止・コンティニュー・スペルカード練習が終わった画面）。画面の揺れも止める
+  get halted() { return this.paused || !!this.continueMenu || !!this.practiceEnd; }
 
   // タイトルへ戻るときに選んでおく項目（遊んだ種類）
-  get titleItem() { return this.extra ? 'extra' : this.chokotto ? 'chokotto' : this.practice ? 'practice' : 'start'; }
+  get titleItem() { return this.spellPractice ? 'practice' : this.extra ? 'extra' : this.chokotto ? 'chokotto' : this.practice ? 'practice' : 'start'; }
 
   enter() { Input.setTouchButtons(touchButtons()); }
   exit() { Input.setTouchButtons([]); }
@@ -255,6 +282,7 @@ class GameScene {
   }
 
   *stageFlow() {
+    if (this.spellPractice) { yield* this.spellPracticeFlow(this.opts.bossTest); return; }
     // 曲は難易度で変わることがある（SONGS の byDiff）
     const bgm = songForDiff(this.stage.bgm);
     Sound.playBgm(bgm);
@@ -285,6 +313,20 @@ class GameScene {
     yield* this.bossDown(boss);
     yield 60;
     this.finish('practice');
+  }
+
+  // スペルカード練習の流れ：会話も面の名前も出さず、選んだ1枚だけと戦って、終わったら項目を出す
+  *spellPracticeFlow(bt) {
+    const meta = this.stage.bosses.find(b => b.id === bt.id);
+    this.practiceCard = meta.phases.filter(ph => DIFF >= (ph.minDiff || 0))[bt.phase - 1].name;
+    // ボスの曲（中ボスは面の曲）。「もう一度」のときは同じ曲なので、頭に戻らずそのまま続く（Sound.playBgm）
+    Sound.playBgm(songForDiff(meta.bgm || this.stage.bgm));
+    yield 15;
+    const boss = this.spawnStageBoss(meta.id, { x: FIELD_W / 2, y: -50 });
+    yield* boss.moveTo(FIELD_W / 2, 100, 30);
+    yield* this.fight(boss, meta.phases);
+    yield 50; // 「Get Spell Card Bonus!!」を見せてから
+    this.endSpellPractice();
   }
 
   // キー「V」を入れたとき：道中（中ボスを含む）を打ち切ってボス戦へ
@@ -369,6 +411,7 @@ class GameScene {
       this.startStage(i);
     }
     Cheats.apply(this);
+    if (this.practiceEnd) { this.updatePracticeEnd(); return; }
     if (this.continueMenu) { this.updateContinue(); return; }
     if (this.paused) { this.updatePause(); return; }
     if (Input.pressed('pause') || (Input.isTouch && document.hidden)) { this.openPause(); return; }
@@ -378,7 +421,7 @@ class GameScene {
     this.tasks.update();
     if (this.dialogue) this.dialogue.update();
     this.player.update(this);
-    if (this.continueMenu) return;
+    if (this.continueMenu || this.practiceEnd) return;
     if (this.kyou) updateKyou(this); // エキストラの方違え（js/extra.js）
 
     // 自機ショット
@@ -612,7 +655,7 @@ class GameScene {
     this.misses++;
     if (!Cheats.on.noLoss) this.lives--; // キー「C」：残機が減らない
     this.spellFailed = true;
-    this.bombs = 3;
+    this.bombs = this.spellPractice ? 0 : 3;
     const lost = Math.min(this.power, 50);
     this.power -= lost;
     this.bullets.cancelAll(false);
@@ -626,6 +669,7 @@ class GameScene {
   }
 
   onOutOfLives() {
+    if (this.spellPractice) { this.endSpellPractice(); return; } // 被弾したら、その場で終わり
     // エキストラステージはコンティニューできない。本編も MAX_CONTINUES 回まで
     if (this.extra || this.continues >= MAX_CONTINUES) { this.finish('gameover'); return; }
     this.continueMenu = { sel: 0, frame: 0 };
@@ -661,7 +705,31 @@ class GameScene {
     }
   }
 
+  // スペルカード練習が終わった：リザルトへは移らず、その場で項目を出す（すぐにもう一度できるように）
+  endSpellPractice() {
+    const r = this.spellResult || { got: false }; // 被弾したときは、攻撃がまだ終わっていない
+    const h = SpellHistory.get(this.practiceCard, 'spellsPractice');
+    this.messages = [];
+    this.flash = null;
+    this.practiceEnd = {
+      sel: 0, frame: 0, title: r.got ? 'スペルカード取得！' : '失敗…',
+      sub: `${r.got && r.sec > 0 ? `残り ${r.sec} 秒で取得　` : ''}練習 ${h.got}／${h.tried} 回取得`,
+      items: [{ id: 'retry', label: 'もう一度' }, { id: 'cards', label: 'カードを選びなおす' }, { id: 'title', label: 'タイトルに戻る' }],
+    };
+  }
+  updatePracticeEnd() {
+    const m = this.practiceEnd, n = m.items.length;
+    m.frame++;
+    if (m.frame <= 20) return; // よけている最中の操作で決まらないように
+    if (Input.pressed('up')) { m.sel = (m.sel + n - 1) % n; Sound.se('cursor'); }
+    if (Input.pressed('down')) { m.sel = (m.sel + 1) % n; Sound.se('cursor'); }
+    const tap = fieldMenuTap(n);
+    if (tap >= 0) m.sel = tap;
+    if (Input.pressed('shot') || tap >= 0) { Sound.se('ok'); this.leaveTo(m.items[m.sel].id); }
+  }
+
   openPause() {
+    if (this.practiceEnd) return;
     this.paused = true;
     this.pauseSel = 0;
     this.pauseFrame = 0;
@@ -680,7 +748,11 @@ class GameScene {
   get pauseItems() {
     // 「いいえ」を下に置く：「最初からやり直す」と同じ場所なので、続けて2回押しても「はい」にならない
     if (this.pauseAsk) return [{ id: 'yes', label: 'はい' }, { id: 'no', label: 'いいえ' }];
-    return [{ id: 'resume', label: 'ゲームを再開' }, { id: 'retry', label: '最初からやり直す' }, { id: 'title', label: 'タイトルに戻る' }];
+    return [
+      { id: 'resume', label: 'ゲームを再開' }, { id: 'retry', label: '最初からやり直す' },
+      ...(this.spellPractice ? [{ id: 'cards', label: 'カードを選びなおす' }] : []),
+      { id: 'title', label: 'タイトルに戻る' },
+    ];
   }
   updatePause() {
     this.pauseFrame++;
@@ -710,10 +782,11 @@ class GameScene {
     this.pauseSel = id ? 1 : Math.max(0, this.pauseItems.findIndex(it => it.id === back));
     this.pauseFrame = 0;
   }
-  // このプレイをやめて移る。'retry'：同じ条件で最初から／'title'：タイトルへ
+  // このプレイをやめて移る。'retry'：同じ条件で最初から／'cards'：スペルカード練習の一覧へ／'title'：タイトルへ
   leaveTo(id) {
     this.saveHiScore(); // やり直すときも、そこまでのハイスコアは残す
     if (id === 'retry') Game.setScene(new GameScene({ ...this.opts, seed: undefined }));
+    else if (id === 'cards') Game.setScene(new SpellSelectScene(this.opts.menuDiff ?? this.opts.difficulty, this.charId, this.opts.bossTest));
     else Game.setScene(new TitleScene(this.titleItem));
   }
 
@@ -765,12 +838,13 @@ class GameScene {
     boss.untouchable = !!ph.survival;
     boss.invincible = spell ? 60 : 30;
     this.spellFailed = false;
+    const book = this.spellPractice ? 'spellsPractice' : 'spells'; // 取得履歴を書く帳面
     const base = ph.bonus ?? this.stageNo * 1000000 + index * 200000;
     if (spell) {
       this.spellsSeen++;
       this.spellBonus = base;
-      this.spell = { name: ph.name, frame: 0, history: SpellHistory.get(ph.name), cover: 0, covered: false };
-      SpellHistory.bump(ph.name, 'tried');
+      this.spell = { name: ph.name, frame: 0, history: SpellHistory.get(ph.name, book), cover: 0, covered: false };
+      SpellHistory.bump(ph.name, 'tried', book);
       Sound.se('spell');
       this.cutin = { id: boss.id, frame: 0 };
       Fx.spellStart(boss.x, boss.y, boss.circleColor);
@@ -820,10 +894,11 @@ class GameScene {
     }
     if (spell) {
       const captured = !this.spellFailed && (result === 'defeated' || ph.survival);
+      this.spellResult = { got: captured, sec: result === 'defeated' ? Math.ceil(boss.timer / 60) : 0 }; // スペルカード練習の終わりに出す
       if (captured) {
         this.score += this.spellBonus;
         this.spellsGot++;
-        SpellHistory.bump(ph.name, 'got');
+        SpellHistory.bump(ph.name, 'got', book);
         this.msg('Get Spell Card Bonus!!', '#ffe070', padScore(this.spellBonus, 8)).pop = true; // 大きく出て、縮んで止まる
         Sound.se('bonus');
       } else {
@@ -937,6 +1012,10 @@ class GameScene {
       const ask = this.pauseAsk;
       drawFieldMenu(ctx, ask === 'retry' ? '最初からやり直しますか？' : ask ? 'タイトルに戻りますか？' : '一時停止', this.pauseItems.map(it => it.label), this.pauseSel,
         ask ? 'いまのプレイはここで終わります' : Input.isTouch ? 'タップで選択' : 'Esc / X で再開');
+    }
+    if (this.practiceEnd) {
+      const m = this.practiceEnd;
+      drawFieldMenu(ctx, m.title, m.items.map(it => it.label), m.sel, m.sub);
     }
     if (this.continueMenu) drawFieldMenu(ctx, '満身創痍', ['コンティニューする', 'あきらめる'], this.continueMenu.sel, `コンティニューはあと ${MAX_CONTINUES - this.continues} 回`);
     ctx.restore();
