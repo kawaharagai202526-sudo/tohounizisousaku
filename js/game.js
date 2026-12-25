@@ -760,6 +760,8 @@ class GameScene {
   closePause() {
     this.paused = false;
     this.resumeWait = this.dialogue ? 0 : RESUME_WAIT;
+    // 動き出すまでは絵が止まっているので、画面の揺れもやめる（止まった絵だけがゆれないように）
+    if (this.resumeWait) { this.shake = 0; if (this.bg && this.bg.rumble) this.bg.rumble = 0; }
     Input.dropMove(); // 止まっているあいだになぞったぶんで、自機が飛ばないように
     Sound.duck = 1;
     Sound.applyVolume();
