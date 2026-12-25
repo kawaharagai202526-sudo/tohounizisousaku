@@ -413,7 +413,7 @@
   </button>
   <button id="startFull" type="button" hidden>全画面ではじめる</button>
 </main>
-<p id="hint">縦でも横でも遊べます。なぞって移動、右のボタンでボム・低速。画面の外の余白をなぞっても動かせます。</p>
+<p id="hint">縦でも横でも遊べます。なぞって移動、ボタンでボム・低速。画面の外の余白をなぞっても動かせます。</p>
 <script data-file="js/util.js">
 'use strict';
 // ============================================================
@@ -478,7 +478,7 @@ const GAME_INFO = {
 };
 
 // ゲームの版（package.json の version と同じにする。テストで確かめている）
-const GAME_VERSION = '2.25.0';
+const GAME_VERSION = '2.26.0';
 
 // 難易度 0:Easy 1:Normal 2:Hard 3:Lunatic 4:Extra（エキストラステージだけの難易度。難易度選択には出ない）
 let DIFF = 1;
@@ -501,7 +501,7 @@ const Store = {
     } catch (e) { return def; }
   },
   // 数・文字・真偽・オブジェクトの形が同じか（null と配列は、オブジェクトとは別のもの）
-  sameKind(x, def) { return typeof x === typeof def && x !== null && Array.isArray(x) === Array.isArray(def); },
+  sameKind(x, def) { return typeof x === typeof def && x !== null && Array.isArray(x) === Array.isArray(def) && (typeof x !== 'number' || Number.isFinite(x)); },
   set(key, value) {
     try { localStorage.setItem(this.prefix + key, JSON.stringify(value)); } catch (e) { /* 保存できなくても続行 */ }
   },
@@ -597,7 +597,7 @@ function wrapText(ctx, text, maxW) {
   return lines;
 }
 
-// 長い行を、文の切れ目（、。……）で折り返す。幅の 45% より後ろに切れ目がなければ、文字の単位で折り返す（wrapText）
+// 長い行を、文の切れ目（、。……）で折り返す。幅の 45% より後ろに切れ目がなければ、言葉の切れ目で折り返す（wrapPhrase）
 function wrapSentence(ctx, text, maxW) {
   const out = [];
   for (let s of text.split('\n')) {
@@ -608,6 +608,47 @@ function wrapSentence(ctx, text, maxW) {
         if (w > maxW) break;
         if (w > maxW * 0.45 && '、。…'.includes(s[i - 1]) && !NO_LINE_START.includes(s[i])) cut = i;
       }
+      if (!cut) cut = wrapPhrase(ctx, s, maxW)[0].length;
+      out.push(s.slice(0, cut));
+      s = s.slice(cut);
+    }
+    out.push(s);
+  }
+  return out;
+}
+
+// 会話などの文を、言葉の切れ目で折り返す（「邪魔す／るなんて」のように語の途中で切らない。2.26.0）。
+// ブラウザの語の区切り（Intl.Segmenter）を使い、ひらがなだけの語（助詞・語尾など）と行頭に来ない記号は、前の語につなげる。
+// 切れ目は行の 55% より後ろを使う。そこになければ、残りが1行に収まる場合に限り、30% より後ろの切れ目を使う（行の数は増えない）。
+// どちらもないときや、Intl.Segmenter がない古いブラウザでは、文字の単位で折り返す（wrapText）
+const WORD_SEG = typeof Intl !== 'undefined' && Intl.Segmenter ? new Intl.Segmenter('ja', { granularity: 'word' }) : null;
+const WORD_KEEP = ['付喪神', '人里', '座敷様', '座敷わらし', '受け止め', '上がり込', 'かわりない', '家守', '滑沢', '栂尾', '家鳴', '凶方']; // ブラウザが途中で区切ってしまう語
+function phraseCuts(s) {
+  const cuts = [];
+  if (!WORD_SEG) return cuts;
+  const inWord = i => WORD_KEEP.some(w => { for (let a = s.indexOf(w); a >= 0; a = s.indexOf(w, a + 1)) if (i > a && i < a + w.length) return true; return false; });
+  let prev = '';
+  for (const { segment, index } of WORD_SEG.segment(s)) {
+    // 前が句読点・閉じかっこ・空白なら、ひらがなの語の前でも切ってよい
+    const open = /[、。！？!?…」』）・\s]$/.test(prev), glue = /^[ぁ-んー]+$/.test(segment) || NO_LINE_START.includes(segment[0]) || /^[、。！？!?….」』）・\s]/.test(segment);
+    if (index && !/[「『（]$/.test(prev) && (!glue || (open && !NO_LINE_START.includes(segment[0]) && /^[ぁ-ん]/.test(segment))) && !inWord(index)) cuts.push(index);
+    prev = segment;
+  }
+  return cuts;
+}
+function wrapPhrase(ctx, text, maxW) {
+  const out = [];
+  for (let s of text.split('\n')) {
+    while (wrapText(ctx, s, maxW).length > 1) {
+      let cut = 0, early = 0;
+      for (const i of phraseCuts(s)) {
+        const w = ctx.measureText(s.slice(0, i)).width;
+        if (w > maxW) break;
+        if (w > maxW * 0.55) cut = i;
+        else if (w > maxW * 0.3) early = i;
+      }
+      // 後ろのほうに切れ目がないときは、残りが1行に収まるなら、前のほうの切れ目で折る（行の数は増えない）
+      if (!cut && early && wrapText(ctx, s.slice(early), maxW).length === 1) cut = early;
       if (!cut) cut = wrapText(ctx, s, maxW)[0].length;
       out.push(s.slice(0, cut));
       s = s.slice(cut);
@@ -862,6 +903,7 @@ const Input = {
     this.realTouch = true;
     this.isTouch = true;
     const p = this.toLogical(e);
+    if (g instanceof StaffRollScene && g.done) this.tapQueue.push(p); // エンドロールの終わりの「タップでつづける」は、余白でも効く
     this.pointers.set(e.pointerId, { role: 'move', lx: p.x, ly: p.y });
     // 指の動きはキャンバスで受け取る（onPointerMove・onPointerUp）
     try { this.canvas.setPointerCapture(e.pointerId); } catch (err) { /* 無視 */ }
@@ -2207,6 +2249,8 @@ const BCOL = {
   brown: { rim: '#b27a42', core: '#fff0d8' },
   soot: { rim: '#8c8498', core: '#16121c' },
 };
+// 形によって色を変えるもの。煤の小弾は、芯が黒いと暗い背景では中が空の輪（消えかけの飾り）に見えるので、芯を明るい灰にする（2.26.0。大きな煤の玉は黒い煙のまま）
+const BCOL_BY_TYPE = { 'small:soot': { rim: '#8c8498', core: '#e2dcee' } };
 const BCOLOR_NAMES = Object.keys(BCOL);
 
 function hexA(hex, a) {
@@ -2602,7 +2646,7 @@ function getBulletSprite(type, color) {
     else {
       x.scale(SPR, SPR);
       x.translate(def.size / 2, def.size / 2);
-      def.draw(x, BCOL[color] || BCOL.white);
+      def.draw(x, BCOL_BY_TYPE[`${type}:${color}`] || BCOL[color] || BCOL.white);
       if (!def.additive) {
         if (BULLET_EDGE_LIGHT[color]) addBulletEdge(c, BULLET_EDGE_LIGHT[color]);
         addBulletEdge(c);
@@ -3380,13 +3424,15 @@ function drawPortrait(ctx, id, x, y, scale, face = 'normal', t = 0, flip = false
 //  面ごとに、背景の明るさの平均が 0.13 くらい・明るいところ（上から5%）が 0.25 くらい・色の濃さが 0.3 より下になるように決めた（測った）
 // ------------------------------------------------------------
 const BG_VEIL = {
-  VillageRoofBG: { desat: 0.45, dark: 0.3 },   // 1面
-  BugHouseBG: { desat: 0.5, dark: 0.5 },       // 2面
-  BackstreetBG: { desat: 0.45, dark: 0.42 },   // 3面
+  // tint（2.26.0）：1・2・3・5面は色をうすくすると、どれも同じ灰色に見えていたので、面ごとの色みを暗いまま少しだけ足す
+  // （明るさは変えない重ね方。色の濃さは、テストの上限 0.34 の手前の 0.31 に合わせてある。弾の色より、ずっとうすい）
+  VillageRoofBG: { desat: 0.45, dark: 0.3, tint: '92,99,114', tintA: 0.7 },    // 1面：夜明け前の青
+  BugHouseBG: { desat: 0.5, dark: 0.5, tint: '88,113,86', tintA: 0.7 },        // 2面：苔むした緑
+  BackstreetBG: { desat: 0.45, dark: 0.42, tint: '134,114,103', tintA: 0.7 },    // 3面：夕暮れの茜
   // 4面・6面・エキストラは、2.22.0 でユーザーの指定「４，６，EXの背景に色彩を加えるか、前回のものにする」で、色をうすくするのをやめて
   // もとの色に戻し（暗くするのは残す）、暗さも少し弱めた（2.21.0 は 4面 0.5/0.6・6面 0.6/0.3・エキストラ 0.62/0.32・方位盤 0.55/0.12）
   RoomsBG: { desat: 0, dark: 0.5 },            // 4面
-  CollapseBG: { desat: 0.45, dark: 0.4 },      // 5面
+  CollapseBG: { desat: 0.45, dark: 0.4, tint: '119,93,104', tintA: 0.7 },       // 5面：家鳴の赤紫
   RubbleSkyBG: { desat: 0, dark: 0.24 },       // 6面
   DuskRubbleBG: { desat: 0, dark: 0.3 },       // エキストラ（西日の人里と瓦礫）
   CompassRealm: { desat: 0, dark: 0.1 },       // エキストラ（方位盤の異界）
@@ -3413,7 +3459,7 @@ function drawBgVeil(ctx, bg, spellKind = null, spellAlpha = 0) {
   let v = bgVeilOf(bg);
   if (spellKind && spellAlpha > 0) {
     const s = SPELL_BG_VEIL[spellKind] || BG_VEIL_DEFAULT, k = Math.min(1, spellAlpha);
-    v = { desat: v.desat + (s.desat - v.desat) * k, dark: v.dark + (s.dark - v.dark) * k };
+    v = { desat: v.desat + (s.desat - v.desat) * k, dark: v.dark + (s.dark - v.dark) * k, tint: v.tint, tintA: (v.tintA || 0) * (1 - k) };
   }
   ctx.save();
   if (v.desat > 0) {
@@ -3421,6 +3467,13 @@ function drawBgVeil(ctx, bg, spellKind = null, spellAlpha = 0) {
     ctx.globalCompositeOperation = 'saturation';
     ctx.globalAlpha = v.desat;
     ctx.fillStyle = '#808080';
+    ctx.fillRect(-16, -16, FIELD_W + 32, FIELD_H + 32);
+  }
+  if (v.tintA > 0) {
+    // 面の色みを「カラー」の重ね方で足すと、明るさはそのままで色だけが寄る
+    ctx.globalCompositeOperation = 'color';
+    ctx.globalAlpha = v.tintA;
+    ctx.fillStyle = `rgb(${v.tint})`;
     ctx.fillRect(-16, -16, FIELD_W + 32, FIELD_H + 32);
   }
   ctx.globalCompositeOperation = 'source-over';
@@ -5687,7 +5740,7 @@ const Fx = {
           ctx.font = `bold ${p.size || 11}px ${/^[0-9]+$/.test(p.text) ? FONT_NUM : /[^\x20-\x7e]/.test(p.text) ? FONT_JP : FONT_EN}`;
           ctx.textAlign = 'center';
           ctx.textBaseline = 'middle';
-          strokeText(ctx, p.text, p.x, p.y, p.color, 'rgba(0,0,0,0.7)', 2.5);
+          strokeText(ctx, p.text, p.x, p.y, p.color, p.stroke || 'rgba(0,0,0,0.7)', 2.5);
           break;
         }
         case 'petal': {
@@ -5798,6 +5851,11 @@ const Fx = {
     this.spark(x, y, 'rgba(255,200,240,0.9)', 30, 7, 40);
   },
 };
+
+// 数え歌の言葉（6面）：画面のまん中に大きく、うすく出す。敵の弾より下（層1）なので、弾は隠れない
+function countWord(text, life) {
+  Fx.add({ type: 'text', x: FIELD_W / 2, y: 196, vx: 0, vy: -0.12, drag: 1, text, color: 'rgba(255,214,230,0.62)', stroke: 'rgba(60,10,40,0.5)', size: 40, life, layer: 1 });
+}
 
 // flash の絵（色ごとに1回だけ描いて使い回す。毎フレーム グラデーションを作るより軽い。見た目は同じ）
 const flashSprites = new Map();
@@ -6998,7 +7056,7 @@ class Dialogue {
     else { drawChar(this.left, 84, this.alphaL, false); drawChar(this.right, 300, this.alphaR, true); }
 
     const bx = 14, by = 350, bw = FIELD_W - 28, bh = 86;
-    ctx.fillStyle = 'rgba(8,6,24,0.8)';
+    ctx.fillStyle = 'rgba(8,6,24,0.88)'; // 後ろの自機やアイテムが、文に重なって見えないくらい
     ctx.fillRect(bx, by, bw, bh);
     ctx.strokeStyle = 'rgba(210,190,140,0.7)';
     ctx.lineWidth = 1;
@@ -7018,9 +7076,14 @@ class Dialogue {
     }
     ctx.font = `15px ${FONT_JP}`;
     ctx.fillStyle = this.who ? '#f4f0ff' : '#e8d8b0';
-    const shown = this.text.slice(0, Math.floor(this.chars));
-    const lines = wrapText(ctx, shown, bw - 30);
-    lines.slice(0, 3).forEach((ln, i) => ctx.fillText(ln, bx + 14, by + 28 + i * 20));
+    // 折り返しは文の全体で1回だけ決める（出てくる途中の文で決めると、語が次の行へ飛ぶ）
+    if (this.wrapped !== this.text) { this.wrapped = this.text; this.wrap = wrapPhrase(ctx, this.text, bw - 32); }
+    let left = Math.floor(this.chars);
+    const three = this.wrap.length > 2;
+    this.wrap.slice(0, 3).forEach((ln, i) => {
+      if (left > 0) ctx.fillText(ln.slice(0, left), bx + 14, by + (three ? 26 : 28) + i * (three ? 18 : 20));
+      left -= ln.length;
+    });
     if (this.chars >= this.text.length) {
       ctx.fillStyle = `rgba(255,230,160,${0.5 + 0.5 * Math.sin(t * 0.2)})`;
       ctx.beginPath();
@@ -7706,6 +7769,7 @@ const Settings = { lives: clamp(Math.round(Store.get('lives', 3)), 0, 5), bullet
 const PRACTICE_POWER = [100, 250, 400, 400, 400, 400]; // プラクティス開始時の霊力（面ごと）
 const EXTRA_POWER = 400;                               // エキストラステージ開始時の霊力
 const REVENGE_KINDS = new Set(['fairy', 'foot', 'kedama', 'hand', 'handEye', 'bug', 'bigfairy']);
+const HISCORE_START = 1000000;                         // 記録がないときに出しておくハイスコア
 const MSG_FADE = 20;                                   // 画面のまん中の文字が消えるまでのフレーム数
 const MAX_CONTINUES = 3;                               // コンティニューできる回数（2.14.0 でユーザーの指定「上限は３回」）
 
@@ -7880,7 +7944,7 @@ class GameScene {
     this.extraUnlockedNow = false;            // このプレイでエキストラステージが遊べるようになったか
     this.score = 0;
     this.hiKey = `hi_${DIFF}_${this.charId}`;
-    this.hiScore = Math.max(Store.get(this.hiKey, 0), 1000000);
+    this.hiScore = Math.max(Store.get(this.hiKey, 0), HISCORE_START);
     this.initialLives = this.spellPractice ? 0 : Settings.lives;
     this.lives = this.initialLives;
     this.bombs = this.spellPractice ? 0 : 3;
@@ -8010,6 +8074,7 @@ class GameScene {
     const boss = this.spawnStageBoss(meta.id, { x: FIELD_W / 2, y: -50 });
     yield* boss.moveTo(FIELD_W / 2, 100, 30);
     yield* this.fight(boss, meta.phases);
+    this.kyou = null; // 取得のあとに、祟りの弾で被弾しないように
     yield 50; // 「Get Spell Card Bonus!!」を見せてから
     this.endSpellPractice();
   }
@@ -8041,6 +8106,7 @@ class GameScene {
     this.bullets.cancelAll(true);
     for (const it of this.items) it.auto = true;
     yield 60;
+    for (const m of this.messages) m.frame = Math.max(m.frame, m.life - MSG_FADE); // 「Stage Clear!!」と重ならないように
     const bonus = this.stageNo * 1000000 + this.power * 1000 + this.graze * 500;
     this.score += bonus;
     this.clearInfo = { bonus, frame: 0 };
@@ -8079,12 +8145,15 @@ class GameScene {
   }
 
   // ハイスコアを保存する（キーを使ったプレイ・コンティニューしたプレイ・プラクティス・ちょこっとプレイは保存しない）。更新したら true
+  // newRecord：画面に出ていたハイスコア（記録がないときは HISCORE_START）をこえたか。「ハイスコア更新！」はこのときだけ出す
   saveHiScore() {
     if (this.hiscoreSaved !== null) return this.hiscoreSaved;
+    const prev = Store.get(this.hiKey, 0);
     const ok = !this.practice && !this.chokotto && !this.cheat && !this.usedKeys && this.continues === 0
-      && this.score > 0 && this.score >= Store.get(this.hiKey, 0);
+      && this.score > 0 && this.score >= prev;
     if (ok) Store.set(this.hiKey, Math.floor(this.score));
     this.hiscoreSaved = ok;
+    this.newRecord = ok && this.score > Math.max(prev, HISCORE_START);
     return ok;
   }
 
@@ -8214,7 +8283,7 @@ class GameScene {
       if (dist2(e.x, e.y, p.x, p.y) < r * r) { p.hit(this); return; }
     }
     const b = this.boss;
-    if (b && b.alive && this.bossPhases && dist2(b.x, b.y, p.x, p.y) < (14 + hr) * (14 + hr)) p.hit(this);
+    if (b && b.alive && !b.noBody && this.bossPhases && dist2(b.x, b.y, p.x, p.y) < (14 + hr) * (14 + hr)) p.hit(this);
   }
 
   addGraze(x, y) {
@@ -8342,11 +8411,12 @@ class GameScene {
     if (!Cheats.on.noLoss) this.lives--; // キー「C」：残機が減らない
     this.spellFailed = true;
     this.bombs = this.spellPractice ? 0 : 3;
-    const lost = Math.min(this.power, 50);
-    this.power -= lost;
+    // 霊力は 0.50 下がる。ただし、はじめの 1.00 よりは下げない（いっしょに撃つ玉がなくなると、立て直せない。2.26.0）
+    this.power -= clamp(this.power - 100, 0, 50);
     this.bullets.cancelAll(false);
     this.clearLasers();
     this.shake = 16;
+    if (this.spellPractice) return; // 練習はここで終わるので、アイテムは散らさない
     for (let i = 0; i < 7; i++) {
       const it = spawnItem(i === 3 && this.lives < 0 ? 'full' : 'power', x + frand(-16, 16), Math.min(y, FIELD_H - 60));
       it.vy = -frand(4, 6);
@@ -8370,24 +8440,25 @@ class GameScene {
     if (Input.pressed('up') || Input.pressed('down')) { m.sel = 1 - m.sel; Sound.se('cursor'); }
     const tap = fieldMenuTap(2);
     if (tap >= 0) m.sel = tap;
+    if (m.ask && Input.pressed('bomb')) { m.ask = false; m.sel = 1; Sound.se('cancel'); return; }
     if (Input.pressed('shot') || tap >= 0) {
       Sound.se('ok');
-      if (m.sel === 0) {
-        Input.dropMove();
-        this.continues++;
-        this.score = this.continues;
-        this.lives = this.initialLives;
-        this.bombs = 3;
-        this.continueMenu = null;
-        const p = this.player;
-        p.state = 'respawn';
-        p.timer = 40;
-        p.x = FIELD_W / 2;
-        p.y = FIELD_H + 30;
-        p.invuln = 220;
-      } else {
-        this.finish('gameover');
-      }
+      // 「あきらめる」は一度たしかめる。「いいえ」を同じ場所（下）に置き、続けて押しても終わらないようにする
+      if (!m.ask && m.sel === 1) { m.ask = true; m.frame = 20; return; }
+      if (m.ask && m.sel === 1) { m.ask = false; m.frame = 20; return; }
+      if (m.ask) { this.finish('gameover'); return; }
+      Input.dropMove();
+      this.continues++;
+      this.score = this.continues;
+      this.lives = this.initialLives;
+      this.bombs = 3;
+      this.continueMenu = null;
+      const p = this.player;
+      p.state = 'respawn';
+      p.timer = 40;
+      p.x = FIELD_W / 2;
+      p.y = FIELD_H + 30;
+      p.invuln = 220;
     }
   }
 
@@ -8522,6 +8593,7 @@ class GameScene {
     const spell = ph.type === 'spell';
     boss.hp = boss.maxHp = Math.round((ph.hp ?? 1000) * dv(0.75, 0.9, 1.05, 1.15) * (this.stage.hpScale || 1) * BOSS_HP_SCALE[spell ? 'spell' : 'non']);
     boss.phase = ph;
+    boss.noBody = false; // 体当たりなしの攻撃（2面 守符）が終わったら戻す
     boss.timer = Math.round((ph.time ?? 30) * 60);
     const totalTime = boss.timer;
     boss.untouchable = !!ph.survival;
@@ -8626,7 +8698,7 @@ class GameScene {
     Sound.se('bossdie');
     Fx.bossExplosion(boss.x, boss.y, boss.circleColor);
     this.shake = 40;
-    this.flash = { color: '255,255,255', a: 0.9 };
+    this.flash = { color: '255,255,255', a: 0.6 }; // 倒したボスと爆発が見えるくらい（2.25.x は 0.9 で真っ白）
     dropItems(boss.x, boss.y, boss.def.finalDrops || { power: 10, point: 14, bigpower: 1 });
     this.score += 1000000;
     boss.alive = false;
@@ -8706,7 +8778,11 @@ class GameScene {
       const m = this.practiceEnd;
       drawFieldMenu(ctx, m.title, m.items.map(it => it.label), m.sel, m.sub);
     }
-    if (this.continueMenu) drawFieldMenu(ctx, '満身創痍', ['コンティニューする', 'あきらめる'], this.continueMenu.sel, `コンティニューはあと ${MAX_CONTINUES - this.continues} 回`);
+    if (this.continueMenu) {
+      const m = this.continueMenu;
+      if (m.ask) drawFieldMenu(ctx, 'ここであきらめますか？', ['はい', 'いいえ'], m.sel, 'いまのプレイはここで終わります');
+      else drawFieldMenu(ctx, '満身創痍', ['コンティニューする', 'あきらめる'], m.sel, `コンティニューはあと ${MAX_CONTINUES - this.continues} 回`);
+    }
     ctx.restore();
     drawSidePanel(ctx, this);
   }
@@ -9749,15 +9825,27 @@ const KURAISHIRO_PHASES = [
         return [m, FIELD_H - m - d, 0];
       };
       yield* b.moveTo(m, m, 50);
-      let d = 0;
       const speed = dv(3.0, 3.4, 3.8, 4.2);
+      const step = f => speed * (DIFF >= 2 && Math.floor(f * speed / per) % 2 === 1 ? -1 : 1);
+      // 通り道の予告（2.26.0）：ボスの 1 秒先を明かりが走り、これから通る端に線が出る。画面の下（自機のいるところ）も通るため
+      const LEAD = 60, sides = [[m, m, 0, W], [FIELD_W - m, m, Math.PI / 2, H], [FIELD_W - m, FIELD_H - m, Math.PI, W], [m, FIELD_H - m, -Math.PI / 2, H]];
+      const sideOf = dd => { dd = ((dd % per) + per) % per; return dd < W ? 0 : dd < W + H ? 1 : dd < W * 2 + H ? 2 : 3; };
+      const warn = i => fireLaser({ x: sides[i][0], y: sides[i][1], angle: sides[i][2], length: sides[i][3], width: 2, warn: Math.round(LEAD + sides[i][3] / speed), dur: 0, color: 'orange', silent: true });
+      let d = 0, ahead = 0, side = 0;
+      warn(0);
+      for (let f = 0; f < LEAD; f++) { ahead += step(f); if (sideOf(ahead) !== side) warn(side = sideOf(ahead)); }
+      // Easy・Normal は体当たりなし（弾だけ見ればよい）。自機のすぐそばでは弾も出さない
+      const gentle = DIFF < 2;
+      b.noBody = gentle;
       for (let f = 0; ; f++) {
         const lap = Math.floor(f * speed / per);
-        const dir = DIFF >= 2 && lap % 2 === 1 ? -1 : 1;
-        d += speed * dir;
+        d += step(f);
+        ahead += step(f + LEAD);
+        if (sideOf(ahead) !== side) warn(side = sideOf(ahead));
         const [x, y, inward] = at(d);
         b.x = x; b.y = y;
-        if (f % dv(12, 10, 8, 7) === 0) {
+        if (f % 3 === 0) { const [ax, ay] = at(ahead); Fx.flash(ax, ay, 'rgba(255,190,90,0.8)', 13, 16, 0, 1); }
+        if (f % dv(12, 10, 8, 7) === 0 && !(gentle && dist(x, y, G.player.x, G.player.y) < 48)) {
           const rows = Math.min(1 + lap, dv(3, 3, 4, 5));
           for (let i = 0; i < rows; i++) {
             fire({ x, y, angle: inward + rand(-0.05, 0.05), speed: 0.9 + i * 0.35, type: 'bug', color: i % 2 ? 'green' : 'yellow', silent: true });
@@ -10413,6 +10501,41 @@ function* swirlWave(side, n) {
   }
 }
 
+// 席の入れ替わり（2.26.0。3面だけの編隊）：6つの席に5人が並び、1人ずつ空いた席へ飛び移る。
+// 座っている者は、いっせいに真下へ表札を落とす。空いている席の下が、いつも安全な通り道になる
+function* seatSwap(beats = 8) {
+  const seats = 6, y = 74, seatX = i => ((i + 0.5) * FIELD_W) / seats;
+  let empty = rng.next() < 0.5 ? 1 : 4;
+  const hands = [];
+  for (let i = 0; i < seats; i++) {
+    if (i === empty) continue;
+    const e = spawnEnemy({ x: seatX(i), y: -20 - i * 5, hp: 84, color: 'purple', score: 2500, drops: i % 2 ? { power: 1, point: 1 } : { point: 2 }, script: function* (h) { yield* h.moveTo(seatX(i), y, 46); } });
+    e.seat = i;
+    hands.push(e);
+  }
+  yield 60;
+  for (let b = 0; b < beats; b++) {
+    const left = hands.filter(e => e.alive);
+    if (!left.length) return;
+    // 空いた席の、いちばん近い者が飛び移る（同じくらいなら、どちらか）
+    const near = Math.min(...left.map(e => Math.abs(e.seat - empty)));
+    const e = pick(left.filter(h => Math.abs(h.seat - empty) === near));
+    const from = e.seat, to = empty;
+    e.seat = to; empty = from;
+    e.tasks.add((function* () {
+      for (let f = 1; f <= 26; f++) { const k = Ease.inOutQuad(f / 26); e.x = lerp(seatX(from), seatX(to), k); e.y = y - Math.sin(k * Math.PI) * 26; yield; }
+    })());
+    yield 30;
+    for (let n = 0; n < dv(2, 3, 4, 5); n++) {
+      for (const h of hands) if (h.alive) fire({ x: h.x, y: h.y + 12, angle: Math.PI / 2, speed: dv(2.1, 2.3, 2.6, 2.9), type: 'amulet', color: 'purple', silent: h !== e });
+      yield 7;
+    }
+    if (DIFF >= 2 && e.alive) fireFan({ x: e.x, y: e.y, n: dv(1, 1, 1, 3), spread: 0.5, angle: e.aim(), speed: 2.4, type: 'rice', color: 'orange' });
+    yield dv(26, 20, 14, 10);
+  }
+  for (const e of hands) if (e.alive) e.setMove(0, -Math.PI / 2, 0.06);
+}
+
 STAGES.push({
   name: '上がり込みの裏通り',
   nameEn: 'Backstreets of the Uninvited Guest',
@@ -10440,6 +10563,8 @@ STAGES.push({
     g.tasks.add(tileShower(360, dv(24, 36, 54, 74), ['blue', 'purple', 'white'], true));
     yield* zigzag(14, 'yellow', 'orange', 'rice');
     yield* waitClear(300);
+    yield* seatSwap(8);
+    yield* waitClear(200);
 
     // 中ボス：？？？（正体を隠した滑沢。会話のあと、逃げていく）
     const mid = g.spawnStageBoss('namesawaMask', { x: FIELD_W / 2, y: -50 });
@@ -11005,6 +11130,42 @@ function splitterFairy(x) {
   });
 }
 
+// ふすまの開け閉て（2.26.0。4面だけの編隊）：左右から手がふすま（弾の列）を引いてきて、すき間を残して止まり、そのまま落とす。
+// 引いている手を倒すと、その側のふすまは消える
+function* fusumaGates(count = 4) {
+  let c = FIELD_W / 2;
+  for (let k = 0; k < count; k++) {
+    const gap = dv(136, 116, 98, 84), y = 66, STEP = 19;
+    // 前のすき間から、間に合うところへ動かす
+    c = clamp(c + randSign() * rand(70, 130), 70, FIELD_W - 70);
+    for (const side of [-1, 1]) {
+      const edge = c + side * gap / 2, len = side < 0 ? edge : FIELD_W - edge, shift = side * (len + 30);
+      const e = spawnEnemy({
+        x: edge + shift, y, hp: 44, color: 'blue', keep: true, score: 2500, drops: k % 2 ? { power: 1, point: 1 } : { point: 2 },
+        script: function* (h) {
+          yield* h.moveTo(edge, y, 58, Ease.outCubic);
+          yield 34;
+          h.keep = false;
+          h.setMove(0, -Math.PI / 2, 0.06);
+        },
+      });
+      for (let i = 0; i < Math.ceil(len / STEP) + 1; i++) {
+        const x = edge + side * (16 + i * STEP);
+        fire({
+          x: x + shift, y, angle: Math.PI / 2, speed: 0, delay: 1, margin: 460, type: 'amulet', color: 'cyan', silent: i > 0,
+          script: function* (bl) {
+            for (let f = 1; f <= 58; f++) { if (!e.alive) break; bl.x = lerp(x + shift, x, Ease.outCubic(f / 58)); yield; }
+            for (let f = 0; f < 26 && e.alive; f++) yield;
+            if (!e.alive) { Fx.spark(bl.x, bl.y, '#dff2ff', 2, 1.4, 14, 1); bl.alive = false; return; }
+            bl.margin = 40;
+            bl.speed = dv(1.5, 1.75, 2.1, 2.4);
+          },
+        });
+      }
+    }
+    yield dv(118, 106, 94, 84);
+  }
+}
 
 STAGES.push({
   name: '借りものの間',
@@ -11047,6 +11208,8 @@ STAGES.push({
     fairyLine(7, 60);
     yield 320;
     yield* waitClear(300);
+    yield* fusumaGates(5);
+    yield* waitClear(200);
 
     // 中ボス：？？？（赤いパーカーの子。名前は出さない）
     const mid = g.spawnStageBoss('midboss4', { x: FIELD_W / 2, y: -50 });
@@ -11419,6 +11582,44 @@ function fallingBeam(y, fromLeft = true) {
   return fireLaser({ x: fromLeft ? -10 : FIELD_W + 10, y, angle: fromLeft ? 0 : Math.PI, length: FIELD_W + 20, width: 18, warn: 60, dur: 26, color: 'orange', sound: 'laserHand' });
 }
 
+// 梁の上を走る、家鳴の子分 1 匹（i は列の何匹目か）
+function marchKobun(y, dir, i) {
+  spawnEnemy({
+    x: dir > 0 ? -12 : FIELD_W + 12, y, kind: 'kobun', color: i % 3 === 0 ? 'red' : 'purple', hp: 9, r: 10, score: 1200, drops: i % 2 ? { point: 1 } : { power: 1 },
+    speed: 1.75, angle: dir > 0 ? 0 : Math.PI,
+    script: function* (e) {
+      yield 14 + (i % 3) * 12;
+      for (;;) {
+        if (e.onScreen) fire({ x: e.x, y: e.y + 10, angle: Math.PI / 2, speed: 0.7, accel: 0.03, maxSpeed: dv(1.7, 1.9, 2.3, 2.6), type: 'rubble', color: 'brown' });
+        yield dv(96, 72, 52, 40);
+      }
+    },
+  });
+}
+
+// 梁を渡る子分の行列（2.26.0。5面だけの編隊）：3本の梁の上を、家鳴の子分が互いちがいに走りぬけ、木くずを落とす。
+// 走りぬけた梁から順に崩れる（落ちてくる梁と同じ、横いっぱいの予告線のあと）
+function* yanariMarch() {
+  const rows = [82, 132, 182];
+  const dirOf = r => (r % 2 ? -1 : 1);
+  rows.forEach((y, r) => {
+    const dir = dirOf(r);
+    fireLaser({ x: dir > 0 ? 0 : FIELD_W, y: y + 13, angle: dir > 0 ? 0 : Math.PI, length: FIELD_W, width: 2, warn: 340 + r * 40, dur: 0, color: 'orange', silent: true }); // 走る梁の線
+  });
+  // 梁ごとに 40 フレームずつ遅れて走り出し、22 フレームおきに 9 匹。
+  // 別の台本にせず、この台本の中で出す（ちょこっとプレイで飛ばすときに子分も一緒に飛ぶように。別にすると、中ボス戦のあいだに出てくる）
+  for (let f = 0; f < 420; f++) {
+    rows.forEach((y, r) => {
+      const k = f - 41 - r * 40;
+      if (k >= 0 && k % 22 === 0 && k / 22 < 9) marchKobun(y, dirOf(r), k / 22);
+    });
+    yield;
+  }
+  for (const y of rows) { fallingBeam(y + 13, y !== 132); yield 34; }
+  if (DIFF >= 2) fallingBeam(rand(300, 390), true);
+  yield 60;
+}
+
 STAGES.push({
   name: '崩れゆく座敷',
   nameEn: 'The Crumbling Mansion',
@@ -11456,6 +11657,8 @@ STAGES.push({
     [100, 284].forEach(x => handEnemy(x, { stopY: 120 }));
     yield 200;
     yield* waitClear(300);
+    yield* yanariMarch();
+    yield* waitClear(200);
 
     // 中ボス：家鳴 鳴音（名前は出さない。少し戦って奥へ逃げる）
     const mid = g.spawnStageBoss('yanariMid', { x: FIELD_W / 2, y: -50 });
@@ -11709,7 +11912,7 @@ const ZASHIKI_PHASES = [
       for (;;) {
         const balls = [];
         for (let c = 0; c < 10; c++) {
-          Fx.text(b.x, b.y - 30, COUNT[c], '#ffd0e0', 13, 50);
+          countWord(COUNT[c], dv(36, 32, 28, 24) + 8);
           const a = rand(TAU);
           balls.push(temari(b.x, b.y, Math.cos(a) * sp, Math.sin(a) * sp, { gravity: 0, bounces: 9999, ceiling: true, color: c % 2 ? 'pink' : 'red' }));
           Sound.se('temari');
@@ -12054,17 +12257,19 @@ function setKyou(g, dir, o = {}) {
   Object.assign(g.kyou, { dir, next: o.next ?? null, power: o.power ?? 1 });
 }
 // 初めて凶方が出るときの説明（1回のプレイで1回だけ）。
-// ボス戦が始まる前の、弾のないところで見せる（2.25.0。前は弾が飛んでいるあいだに出ていて読めなかった）。Z で飛ばせる
+// ボス戦が始まる前の、弾のないところで見せる（2.25.0。前は弾が飛んでいるあいだに出ていて読めなかった）。
+// 会話を送っていた Z の連打や、動かすために置いた指で消えないように、Z は 1.5 秒たってから、指では飛ばせない（2.26.0）
 const KYOU_HELP_FRAMES = 210;
 function* kyouHelp(g) {
   if (g.kyouHelped) return;
   g.kyouHelped = true;
-  setKyou(g, 'boss');
+  setKyou(g, 'boss', { next: 2 }); // 金（次の凶方）は、説明のあいだだけの見本
   g.kyou.demo = true; // 見せるだけ（祟りはたまらない）
   const m = g.msg('方違え', '#ffb070', ['赤く光る方角（凶方）へ動くと、祟りの弾が来る', '左下の方位盤：赤＝いまの凶方　金＝次の凶方'], KYOU_HELP_FRAMES);
-  for (let f = 0; f < KYOU_HELP_FRAMES && !(f > 30 && (Input.pressed('shot') || Input.anyTap())); f++) yield;
+  for (let f = 0; f < KYOU_HELP_FRAMES && !(f > 90 && Input.pressed('shot')); f++) yield;
   m.frame = Math.max(m.frame, m.life - MSG_FADE);
   g.kyou.demo = false;
+  g.kyou.next = null;
 }
 
 // いまの凶方（八方の番号。'all' は -1、なしは null）
@@ -12158,12 +12363,18 @@ function drawKyouDial(ctx, g) {
   if (!k || (k.cur === null && k.next === null)) return;
   const cx = 30, cy = FIELD_H - 32, r = 21;
   const blink = 0.5 + 0.5 * Math.sin(g.frame * 0.2);
-  // 凶方へ動いて祟りがたまるあいだは、自機のまわりにも凶方の向きを細い弧で出す（方位盤を見なくても分かるように）
-  if (k.cur !== null && k.meter > 0.04 && g.player.state === 'normal') {
-    const p = g.player, a = k.cur === -1 ? 0 : dirAngle(k.cur), half = k.cur === -1 ? Math.PI : 0.5;
-    ctx.strokeStyle = `rgba(255,96,50,${0.3 + 0.55 * k.meter})`;
-    ctx.lineWidth = 2;
-    ctx.beginPath(); ctx.arc(p.x, p.y, 34, a - half, a + half); ctx.stroke();
+  // 自機のまわりにも、凶方（赤）と次の凶方（金）の向きを細い弧で出す（方位盤を見なくても分かるように。2.26.0 からはいつも出す）。
+  // ふだんはうすく、祟りがたまるほど濃く・太くなる
+  if (g.player.state === 'normal' && !g.dialogue) {
+    const p = g.player;
+    const arc = (i, col, w, half) => {
+      const a = i === -1 ? 0 : dirAngle(i), hh = i === -1 ? Math.PI : half;
+      ctx.strokeStyle = col;
+      ctx.lineWidth = w;
+      ctx.beginPath(); ctx.arc(p.x, p.y, 46, a - hh, a + hh); ctx.stroke(); // いっしょに撃つ玉（半径 34 くらい）の外側
+    };
+    if (k.next !== null && k.next !== k.cur && k.cur !== -1) arc(k.next, `rgba(255,220,120,${0.26 + 0.24 * blink})`, 1.5, 0.26);
+    if (k.cur !== null) arc(k.cur, `rgba(255,96,50,${0.45 + 0.5 * k.meter})`, 2 + 1.5 * k.meter, 0.36);
   }
   ctx.save();
   ctx.globalAlpha = dist(g.player.x, g.player.y, cx, cy) < 70 ? 0.3 : 0.92;
@@ -13203,6 +13414,350 @@ let sharedMenuBG = null;
 function menuBG() { return sharedMenuBG || (sharedMenuBG = new MenuBG()); }
 
 </script>
+<script data-file="js/endingbg.js">
+'use strict';
+// ============================================================
+//  エンディング・エンドロール・クリアしたあとのリザルトの背景（2.26.0）
+//  メインメニューの背景（js/menubg.js）には屋敷が建っているので、屋敷が崩れたあとの場面には使えない。ここは屋敷のない景色だけ。
+//
+//  景色は「場所 × 時刻」で決める。
+//    場所：village（人里の家々）、shrine（神社の縁側）、shop（店の表と天井裏の窓）
+//    時刻：dusk（夕暮れ）、night（夜）、dawn（朝）
+//  動かないものは、景色ごとに一度だけ別のキャンバスに描いておく（同じ場所なら形は同じなので、重ねて溶かすと時間がたったように見える）。
+//  ページと景色の組は ENDING_SCENES。景色を変えるときはここを直す（文は js/story.js の ENDINGS）
+// ============================================================
+
+// キャラクターごとの、ページの順の景色（最後の1つは「Ending No.」の画面）
+//   rooms：借りられていた部屋が家々へ帰っていく  work：屋根の上で直して回る小さな灯り  bell：鈴の音の輪
+const ENDING_SCENES = {
+  reimu: ['village:dusk:rooms', 'village:night:work', 'village:night', 'shrine:night:bell', 'shrine:dawn', 'shrine:dawn'],
+  marisa: ['village:dusk:rooms', 'village:night', 'shop:night:bell', 'shop:dawn', 'village:dawn', 'village:dawn'],
+};
+
+const ENDING_TIMES = {
+  dusk: {
+    sky: ['#2c2358', '#7a3f78', '#d9705a', '#f7b56a'], far: '#7d4a72', far2: '#5f3862', tree: '#4a2f52', sun: [430, 300, 'rgba(255,226,150,0.95)', 'rgba(255,150,80,0)', 190],
+    wall: '#6b4a4c', board: 'rgba(40,20,36,0.4)', roof: '#40304c', edge: 'rgba(255,190,120,0.55)', ground: ['#54364a', '#1d1428'], front: '#2a1e38', frontRoof: '#1c152c', window: 0.55, stars: 0.25, light: 'rgba(255,150,80,0.10)',
+  },
+  night: {
+    sky: ['#070a22', '#101a44', '#1f2f66', '#35488a'], far: '#1c2856', far2: '#151f48', tree: '#0f1736', moon: [520, 58, 24],
+    wall: '#2a2e52', board: 'rgba(8,10,30,0.4)', roof: '#171b3a', edge: 'rgba(150,180,255,0.35)', ground: ['#1a2046', '#0a0c20'], front: '#12162f', frontRoof: '#0b0e22', window: 1, stars: 1, light: 'rgba(20,30,90,0.10)',
+  },
+  dawn: {
+    sky: ['#5f8fd0', '#9cc3e8', '#f2d9c4', '#ffe9b8'], far: '#a5b9d2', far2: '#8ca4c0', tree: '#5f8268', sun: [150, 318, 'rgba(255,250,220,1)', 'rgba(255,220,150,0)', 230],
+    wall: '#b0906e', board: 'rgba(90,62,40,0.4)', roof: '#5c647c', edge: 'rgba(255,246,214,0.75)', ground: ['#8a7a5c', '#4a4038'], front: '#5a4a4c', frontRoof: '#383a50', window: 0.1, stars: 0, light: 'rgba(255,236,190,0.12)',
+  },
+};
+
+class EndingBG {
+  constructor() {
+    this.t = 0;
+    this.layers = {};         // 'village:dusk' → 描いておいたキャンバス
+    this.now = null;          // いまの景色（'village:dusk:rooms'）
+    this.prev = null;
+    this.mix = 1;             // 前の景色から溶けた割合
+    const r = new RNG(417);
+    this.stars = Array.from({ length: 90 }, () => ({ x: r.next() * SCREEN_W, y: Math.pow(r.next(), 1.4) * 280, s: r.next() < 0.15 ? 1.6 : 0.9, p: r.next() * TAU }));
+    this.rooms = Array.from({ length: 9 }, (_, i) => ({ x: 60 + ((i * 0.618) % 1) * 520, d: i * 92 + r.next() * 40, w: 26 + r.next() * 20, sway: r.next() * TAU, tilt: (r.next() - 0.5) * 0.5 }));
+  }
+
+  // 景色を変える。now：溶かさずにすぐ変える
+  show(key, now = false) {
+    if (key === this.now) return;
+    this.prev = now ? null : this.now;
+    this.now = key;
+    this.mix = this.prev ? 0 : 1;
+  }
+  update() {
+    this.t++;
+    if (this.mix < 1) this.mix = Math.min(1, this.mix + 1 / 60);
+  }
+  draw(ctx) {
+    if (!this.now) return;
+    if (this.mix < 1 && this.prev) this.drawScene(ctx, this.prev);
+    const a = ctx.globalAlpha;
+    ctx.globalAlpha = a * this.mix;
+    this.drawScene(ctx, this.now);
+    ctx.globalAlpha = a;
+  }
+  // 夜から朝へ、少しずつ溶かして描く（エンドロール）
+  drawBetween(ctx, a, b, k) {
+    this.drawScene(ctx, a);
+    ctx.save();
+    ctx.globalAlpha = k;
+    if (k > 0) this.drawScene(ctx, b);
+    ctx.restore();
+  }
+
+  layer(place, time) {
+    const key = `${place}:${time}`;
+    if (this.layers[key]) return this.layers[key];
+    const c = makeCanvas(SCREEN_W * 2, SCREEN_H * 2), x = c.getContext('2d'); // 2倍の細かさ
+    x.scale(2, 2);
+    c.windows = []; // 灯りのゆらぐ窓
+    const T = ENDING_TIMES[time], r = new RNG(place === 'village' ? 58 : 91);
+    EndingBG.sky(x, T, time, place === 'shrine' ? [436, 236, 24] : T.moon); // 縁側では、軒の下に月を出す
+    EndingBG.hills(x, T);
+    EndingBG[place](x, T, r, c, time);
+    return (this.layers[key] = c);
+  }
+  drawScene(ctx, key) {
+    const [place, time, extra] = key.split(':'), t = this.t, T = ENDING_TIMES[time], base = ctx.globalAlpha;
+    const c = this.layer(place, time);
+    ctx.save();
+    ctx.drawImage(c, 0, 0, SCREEN_W, SCREEN_H);
+    if (T.stars && place !== 'shrine') for (const s of this.stars) {
+      if (s.y > 210 && T.stars < 1) continue;
+      ctx.globalAlpha = base * T.stars * (0.45 + 0.4 * Math.sin(t * 0.03 + s.p));
+      ctx.fillStyle = '#eaf0ff';
+      ctx.fillRect(s.x, s.y, s.s, s.s);
+    }
+    // 窓の灯り
+    for (const w of c.windows) {
+      const k = T.window * (0.72 + 0.12 * Math.sin(t * 0.04 + w.p) + 0.06 * Math.sin(t * 0.13 + w.p * 3));
+      ctx.globalAlpha = base * k * 0.5;
+      ctx.drawImage(getGlowSprite('orange'), w.x - w.w, w.y - w.h * 0.8, w.w * 3, w.h * 2.6);
+      ctx.globalAlpha = base * k;
+      ctx.fillStyle = '#ffd27a';
+      ctx.fillRect(w.x, w.y, w.w, w.h);
+      ctx.fillStyle = 'rgba(70,40,30,0.75)';
+      ctx.fillRect(w.x + w.w / 2 - 0.6, w.y, 1.2, w.h);
+      ctx.fillRect(w.x, w.y + w.h / 2 - 0.5, w.w, 1);
+    }
+    ctx.globalAlpha = base;
+    if (extra === 'rooms') this.drawRooms(ctx, base);
+    if (extra === 'work') this.drawWork(ctx, base);
+    if (extra === 'bell') this.drawBell(ctx, base, ...(place === 'shop' ? [412, 247, true] : [509, 345, false]));
+    if (time === 'dawn') this.drawMotes(ctx, base);
+    ctx.restore();
+  }
+
+  // 借りられていた部屋が、屋根の低いところへゆっくり帰っていく
+  drawRooms(ctx, base) {
+    for (const m of this.rooms) {
+      const f = (this.t + m.d) % 830, k = f / 830, y = -30 + 400 * (1 - Math.pow(1 - k, 1.5)), x = m.x + Math.sin(f * 0.012 + m.sway) * 14 * (1 - k);
+      ctx.globalAlpha = base * Math.min(1, k * 8) * Math.max(0, Math.min(1, (1 - k) * 7));
+      ctx.save();
+      ctx.translate(x, y);
+      ctx.rotate(m.tilt * (1 - k) + Math.sin(f * 0.02 + m.sway) * 0.05);
+      const s = 0.6 + 0.4 * k, w = m.w * s, h = w * 0.62;
+      ctx.drawImage(getGlowSprite('orange'), -w * 1.2, -h * 1.6, w * 2.4, h * 3.2);
+      ctx.fillStyle = '#4a3350'; ctx.fillRect(-w / 2, -h / 2, w, h);
+      ctx.fillStyle = '#ffd890'; ctx.fillRect(-w * 0.36, -h * 0.24, w * 0.3, h * 0.5); ctx.fillRect(w * 0.06, -h * 0.24, w * 0.3, h * 0.5);
+      ctx.fillStyle = '#2c2038';
+      ctx.beginPath(); ctx.moveTo(-w * 0.68, -h / 2 + 1); ctx.lineTo(-w * 0.34, -h * 0.95); ctx.lineTo(w * 0.34, -h * 0.95); ctx.lineTo(w * 0.68, -h / 2 + 1); ctx.fill();
+      ctx.restore();
+    }
+  }
+  // 夜な夜な直して回る、屋根の上の小さな影と灯り
+  drawWork(ctx, base) {
+    const spots = [[214, 333, 0], [352, 333, 2.1], [452, 335, 4.4]];
+    for (const [x0, y0, p] of spots) {
+      const x = x0 + Math.sin(this.t * 0.006 + p) * 16, hop = Math.abs(Math.sin(this.t * 0.11 + p)) * 2.4, y = y0 - hop;
+      ctx.globalAlpha = base * 0.7;
+      ctx.drawImage(getGlowSprite('orange'), x - 18, y - 22, 40, 36);
+      ctx.globalAlpha = base;
+      ctx.fillStyle = '#0a0c1e';
+      ctx.beginPath(); ctx.arc(x, y - 7, 3.2, 0, TAU); ctx.fill();
+      ctx.beginPath(); ctx.moveTo(x - 4, y + 3); ctx.lineTo(x - 2, y - 5); ctx.lineTo(x + 2, y - 5); ctx.lineTo(x + 4, y + 3); ctx.fill();
+      ctx.strokeStyle = '#0a0c1e'; ctx.lineWidth = 1.4; // 木づちを振る腕
+      const a = -0.9 + Math.sin(this.t * 0.22 + p) * 0.8;
+      ctx.beginPath(); ctx.moveTo(x + 1, y - 3); ctx.lineTo(x + 1 + Math.cos(a) * 8, y - 3 + Math.sin(a) * 8); ctx.stroke();
+      ctx.fillRect(x - 1 + Math.cos(a) * 8, y - 5 + Math.sin(a) * 8, 5, 3);
+    }
+  }
+  // ちりん、と鳴るたびに広がる輪（hang：窓に下がった鈴も描く。縁側では、座敷の髪の鈴のところから広がる）
+  drawBell(ctx, base, x, y, hang) {
+    for (let i = 0; i < 3; i++) {
+      const k = ((this.t + i * 16) % 200) / 90;
+      if (k >= 1) continue;
+      ctx.globalAlpha = base * (1 - k) * 0.55;
+      ctx.strokeStyle = '#ffe9a8';
+      ctx.lineWidth = 1.4;
+      ctx.beginPath(); ctx.arc(x, y, 5 + k * (hang ? 44 : 78), 0, TAU); ctx.stroke();
+    }
+    if (!hang) return;
+    const sw = Math.sin(this.t * 0.16) * 0.22 * Math.max(0, 1 - ((this.t % 200) / 120));
+    ctx.globalAlpha = base;
+    ctx.save();
+    ctx.translate(x, y - 12); ctx.rotate(sw);
+    ctx.strokeStyle = '#c8485a'; ctx.lineWidth = 1.6;
+    ctx.beginPath(); ctx.moveTo(0, -8); ctx.lineTo(0, 6); ctx.stroke();
+    ctx.fillStyle = '#f2c84e'; ctx.beginPath(); ctx.arc(0, 12, 6, 0, TAU); ctx.fill();
+    ctx.fillStyle = '#fff2b8'; ctx.beginPath(); ctx.arc(-2, 10, 1.8, 0, TAU); ctx.fill();
+    ctx.strokeStyle = '#7a5a18'; ctx.lineWidth = 1.2; ctx.beginPath(); ctx.moveTo(-4, 14); ctx.lineTo(4, 14); ctx.stroke();
+    ctx.restore();
+  }
+  // 朝の光の中を舞う、細かなほこり
+  drawMotes(ctx, base) {
+    ctx.fillStyle = '#fff6d8';
+    for (const s of this.stars) {
+      if (s.s < 1) continue;
+      const y = 440 - ((this.t * 0.25 + s.y * 3) % 300), x = (s.x + Math.sin(this.t * 0.01 + s.p) * 20);
+      ctx.globalAlpha = base * 0.35 * Math.sin(((440 - y) / 300) * Math.PI);
+      ctx.beginPath(); ctx.arc(x, y, 1.5, 0, TAU); ctx.fill();
+    }
+  }
+
+  // ------------------------------------------------------------
+  //  動かないもの
+  // ------------------------------------------------------------
+  static sky(x, T, time, moon) {
+    const g = x.createLinearGradient(0, 0, 0, 345);
+    T.sky.forEach((c, i) => g.addColorStop([0, 0.42, 0.8, 1][i], c));
+    x.fillStyle = g; x.fillRect(0, 0, SCREEN_W, SCREEN_H);
+    if (T.sun) {
+      const [sx, sy, c0, c1, R] = T.sun, s = x.createRadialGradient(sx, sy, 6, sx, sy, R);
+      s.addColorStop(0, c0); s.addColorStop(0.12, c0); s.addColorStop(0.2, c0.replace(/[\d.]+\)$/, '0.35)')); s.addColorStop(1, c1);
+      x.fillStyle = s; x.fillRect(0, 0, SCREEN_W, 400);
+    }
+    if (T.moon) {
+      const [mx, my, R] = moon, h = x.createRadialGradient(mx, my, R, mx, my, R * 5);
+      h.addColorStop(0, 'rgba(190,210,255,0.28)'); h.addColorStop(1, 'rgba(190,210,255,0)');
+      x.fillStyle = h; x.fillRect(mx - R * 5, 0, R * 10, my + R * 5);
+      x.fillStyle = '#f4f0d8'; x.beginPath(); x.arc(mx, my, R, 0, TAU); x.fill();
+      x.fillStyle = 'rgba(200,200,190,0.5)'; for (const [a, b, q] of [[-8, -6, 5], [7, 4, 7], [-3, 11, 4]]) { x.beginPath(); x.arc(mx + a, my + b, q, 0, TAU); x.fill(); }
+    }
+    // たなびく雲（まん中が太く、端がとける）
+    const r = new RNG(12);
+    const cc = time === 'night' ? '90,110,180' : time === 'dusk' ? '255,170,130' : '255,255,255';
+    for (let i = 0; i < 9; i++) {
+      const cx = r.next() * SCREEN_W, cy = 60 + r.next() * 220, w = 90 + r.next() * 150, h = 4 + r.next() * 7;
+      x.save(); x.translate(cx, cy); x.scale(w, h);
+      const c = x.createRadialGradient(0, 0, 0, 0, 0, 1);
+      c.addColorStop(0, `rgba(${cc},${time === 'night' ? 0.22 : 0.5})`); c.addColorStop(1, `rgba(${cc},0)`);
+      x.fillStyle = c; x.beginPath(); x.arc(0, 0, 1, 0, TAU); x.fill(); x.restore();
+    }
+  }
+  static hills(x, T) {
+    const hill = (col, f) => { x.fillStyle = col; x.beginPath(); x.moveTo(0, 400); for (let px = 0; px <= SCREEN_W + 6; px += 6) x.lineTo(px, f(px)); x.lineTo(SCREEN_W + 6, 400); x.fill(); };
+    hill(T.far, px => 296 + Math.sin(px * 0.009 + 0.6) * 20 + Math.sin(px * 0.027) * 7);
+    hill(T.far2, px => 322 + Math.sin(px * 0.013 + 2.2) * 12 + Math.sin(px * 0.05) * 2);
+  }
+  // 1軒：壁・戸・窓・瓦屋根（屋根のふちに光）
+  static house(x, T, cx, base, w, h, o = {}) {
+    x.fillStyle = o.wall || T.wall; x.fillRect(cx - w / 2, base - h, w, h);
+    x.strokeStyle = T.board; x.lineWidth = 1;
+    x.beginPath(); for (let bx = cx - w / 2 + 7; bx < cx + w / 2; bx += 7) { x.moveTo(bx, base - h); x.lineTo(bx, base); } x.stroke();
+    x.fillStyle = 'rgba(0,0,0,0.28)'; x.fillRect(cx - w / 2, base - h, w, 5); // 軒の影
+    x.fillStyle = 'rgba(20,12,24,0.55)'; x.fillRect(cx - w * 0.12, base - h * 0.62, w * 0.2, h * 0.62);
+    x.fillStyle = o.roof || T.roof;
+    MenuBG.roof(x, cx, base - h + 2, w, h * 0.6, 2);
+    x.strokeStyle = T.edge; x.lineWidth = 1.3;
+    x.beginPath(); x.moveTo(cx - w * 0.3, base - h + 2 - h * 0.6); x.quadraticCurveTo(cx, base - h + 4 - h * 0.6, cx + w * 0.3, base - h + 2 - h * 0.6); x.stroke();
+    x.strokeStyle = 'rgba(0,0,0,0.18)'; x.lineWidth = 1;
+    x.beginPath(); for (let k = -4; k <= 4; k++) { x.moveTo(cx + k * w * 0.065, base - h - h * 0.55); x.lineTo(cx + k * w * 0.125, base - h); } x.stroke();
+  }
+  static village(x, T, r, c) {
+    x.fillStyle = T.ground[0]; x.fillRect(0, 372, SCREEN_W, 108);
+    // 家並みの向こうの木立と、火の見やぐら
+    x.fillStyle = T.tree;
+    for (const [tx, ty, R] of [[52, 336, 20], [84, 342, 15], [236, 340, 17], [386, 334, 22], [414, 342, 15], [590, 336, 20]]) for (let i = 0; i < 9; i++) { const a = i / 9 * TAU; x.beginPath(); x.arc(tx + Math.cos(a) * R * 0.7, ty + Math.sin(a) * R * 0.45, R * (0.45 + r.next() * 0.2), 0, TAU); x.fill(); }
+    x.strokeStyle = T.roof; x.lineWidth = 2.4;
+    x.beginPath(); x.moveTo(284, 372); x.lineTo(291, 262); x.moveTo(314, 372); x.lineTo(307, 262); for (let i = 0; i < 4; i++) { const y = 352 - i * 24; x.moveTo(286 + i * 1.5, y); x.lineTo(311 - i * 1.5, y - 22); x.moveTo(312 - i * 1.5, y); x.lineTo(287 + i * 1.5, y - 22); } x.stroke();
+    x.fillStyle = T.roof; x.fillRect(285, 268, 28, 4); MenuBG.roof(x, 299, 256, 16, 13, 1); x.fillRect(288, 256, 2, 14); x.fillRect(308, 256, 2, 14);
+    x.fillStyle = T.edge; x.fillRect(297, 257, 4, 6); // 半鐘
+    for (let px = -30; px < SCREEN_W + 30;) { // 奥の列（ところどころに2階建て）
+      const w = 56 + r.next() * 34, h = 30 + r.next() * 14, cx = px + w / 2;
+      if (r.next() < 0.3) { EndingBG.house(x, T, cx, 384 - h - 4, w * 0.62, h * 0.75); c.windows.push({ x: cx - 5, y: 384 - h * 1.62, w: 10, h: 8, p: r.next() * TAU }); }
+      EndingBG.house(x, T, cx, 384, w, h);
+      if (r.next() < 0.75) c.windows.push({ x: cx + w * 0.16, y: 384 - h * 0.7, w: 11, h: 10, p: r.next() * TAU });
+      if (r.next() < 0.5) c.windows.push({ x: cx - w * 0.4, y: 384 - h * 0.7, w: 11, h: 10, p: r.next() * TAU });
+      px += w + 5 + r.next() * 12;
+    }
+    const g = x.createLinearGradient(0, 384, 0, SCREEN_H); g.addColorStop(0, T.ground[0]); g.addColorStop(1, T.ground[1]);
+    x.fillStyle = g; x.fillRect(0, 384, SCREEN_W, 96);
+    for (let px = -50; px < SCREEN_W + 50;) { // 手前の屋根の列（影）
+      const w = 110 + r.next() * 60, h = 46 + r.next() * 14, cx = px + w / 2;
+      EndingBG.house(x, T, cx, 500, w, h, { wall: T.front, roof: T.frontRoof });
+      if (r.next() < 0.6) c.windows.push({ x: cx + w * 0.18, y: 500 - h * 0.74, w: 15, h: 13, p: r.next() * TAU });
+      px += w + 8 + r.next() * 18;
+    }
+    x.fillStyle = T.light; x.fillRect(0, 0, SCREEN_W, SCREEN_H);
+  }
+  // 神社の縁側：軒の下から庭を見る。左手前に賽銭箱、軒先に鈴
+  static shrine(x, T, r, c, time) {
+    const wood = time === 'dawn' ? ['#9a6a48', '#6a4430', '#c89a6c'] : ['#3a2c46', '#251c34', '#54466a'], red = time === 'dawn' ? '#c04a3a' : '#5a2440';
+    if (time === 'night') { x.fillStyle = 'rgba(234,240,255,0.7)'; const s = new RNG(5); for (let i = 0; i < 60; i++) x.fillRect(s.next() * SCREEN_W, 60 + s.next() * 200, 1, 1); }
+    // 庭の木立と地面
+    const tree = (tx, ty, R, col) => { x.fillStyle = col; for (let i = 0; i < 12; i++) { const a = i / 12 * TAU; x.beginPath(); x.arc(tx + Math.cos(a) * R * 0.6, ty + Math.sin(a) * R * 0.42, R * (0.42 + r.next() * 0.16), 0, TAU); x.fill(); } x.fillRect(tx - R * 0.08, ty, R * 0.16, R * 1.3); };
+    const green = time === 'dawn' ? '#5a7a54' : '#141c3a';
+    for (const [tx, ty, R] of [[120, 330, 46], [214, 342, 34], [470, 340, 38], [560, 326, 52], [318, 348, 26]]) tree(tx, ty, R, green);
+    const g = x.createLinearGradient(0, 372, 0, SCREEN_H); g.addColorStop(0, T.ground[0]); g.addColorStop(1, T.ground[1]);
+    x.fillStyle = g; x.fillRect(0, 372, SCREEN_W, 108);
+    // 鳥居（庭の向こう）
+    x.fillStyle = red;
+    x.fillRect(268, 300, 7, 78); x.fillRect(332, 300, 7, 78); x.fillRect(262, 312, 83, 5);
+    x.beginPath(); x.moveTo(250, 290); x.quadraticCurveTo(303, 300, 357, 290); x.lineTo(354, 299); x.quadraticCurveTo(303, 307, 253, 299); x.fill();
+    // 石だたみ
+    x.fillStyle = time === 'dawn' ? '#b8ac98' : '#2c345e';
+    x.beginPath(); x.moveTo(284, 378); x.lineTo(324, 378); x.lineTo(372, 430); x.lineTo(236, 430); x.fill();
+    // 縁側の床
+    x.fillStyle = wood[1]; x.fillRect(0, 420, SCREEN_W, 60);
+    for (let i = 0; i < 5; i++) { x.fillStyle = i % 2 ? wood[0] : wood[1]; x.fillRect(0, 420 + i * 12, SCREEN_W, 11); }
+    x.fillStyle = wood[2]; x.fillRect(0, 418, SCREEN_W, 3);
+    // 柱と軒
+    for (const px of [34, 594]) { x.fillStyle = wood[1]; x.fillRect(px - 9, 40, 18, 384); x.fillStyle = wood[2]; x.fillRect(px - 9, 40, 2, 384); }
+    x.fillStyle = wood[1]; x.fillRect(0, 34, SCREEN_W, 20);
+    x.fillStyle = wood[0]; for (let px = 6; px < SCREEN_W; px += 26) x.fillRect(px, 14, 12, 22); // 垂木
+    x.fillStyle = time === 'dawn' ? '#4a4a58' : '#0e1026'; x.fillRect(0, 0, SCREEN_W, 16);
+    x.fillStyle = wood[2]; x.fillRect(0, 53, SCREEN_W, 1.5);
+    // しめ縄と紙垂
+    x.strokeStyle = time === 'dawn' ? '#d8c48a' : '#6a6488'; x.lineWidth = 6;
+    x.beginPath(); x.moveTo(43, 58); x.quadraticCurveTo(SCREEN_W / 2, 100, 585, 58); x.stroke();
+    x.fillStyle = time === 'dawn' ? '#fffaf0' : '#a8b0d8';
+    for (const px of [130, 226, 414, 510]) { const k = (px - 43) / 542, y = 58 + 84 * k * (1 - k) + 2; x.beginPath(); x.moveTo(px, y); x.lineTo(px + 9, y + 2); x.lineTo(px + 4, y + 13); x.lineTo(px + 13, y + 14); x.lineTo(px + 5, y + 30); x.lineTo(px + 6, y + 18); x.lineTo(px - 3, y + 16); x.fill(); }
+    // 賽銭箱
+    x.fillStyle = wood[1]; x.fillRect(262, 380, 84, 46); x.fillStyle = wood[0]; x.fillRect(258, 374, 92, 9);
+    x.fillStyle = 'rgba(0,0,0,0.35)'; for (let i = 0; i < 9; i++) x.fillRect(264 + i * 9.4, 376, 4, 5);
+    x.strokeStyle = wood[2]; x.lineWidth = 1.2; x.strokeRect(262, 383, 84, 42);
+    x.font = `700 13px ${FONT_JP}`; x.textAlign = 'center'; x.textBaseline = 'middle'; x.fillStyle = time === 'dawn' ? '#f4e2b8' : '#8a80a8'; x.fillText('奉納', 304, 405);
+    if (time === 'dawn') { // 朝日のすじ
+      x.globalCompositeOperation = 'lighter';
+      for (let i = 0; i < 4; i++) { const s = x.createLinearGradient(140 + i * 60, 60, 260 + i * 110, 440); s.addColorStop(0, 'rgba(255,230,160,0.20)'); s.addColorStop(1, 'rgba(255,230,160,0)'); x.fillStyle = s; x.beginPath(); x.moveTo(90 + i * 70, 54); x.lineTo(120 + i * 70, 54); x.lineTo(300 + i * 110, 440); x.lineTo(220 + i * 110, 440); x.fill(); }
+      x.globalCompositeOperation = 'source-over';
+    }
+  }
+  // 店：二階（天井裏）の窓と、のれん
+  static shop(x, T, r, c, time) {
+    const day = time === 'dawn';
+    x.fillStyle = T.ground[0]; x.fillRect(0, 372, SCREEN_W, 108);
+    for (const [cx, w, h] of [[40, 110, 60], [150, 96, 50], [600, 120, 58]]) { EndingBG.house(x, T, cx, 400, w, h); c.windows.push({ x: cx + w * 0.16, y: 400 - h * 0.7, w: 12, h: 12, p: r.next() * TAU }); }
+    const g = x.createLinearGradient(0, 398, 0, SCREEN_H); g.addColorStop(0, T.ground[0]); g.addColorStop(1, T.ground[1]);
+    x.fillStyle = g; x.fillRect(0, 398, SCREEN_W, 82);
+    const wall = day ? '#c8b28c' : '#343a62', beam = day ? '#6a4a34' : '#1a1c3a', roof = day ? '#4e566e' : '#10132c';
+    // 二階（天井裏）
+    x.fillStyle = wall; x.fillRect(300, 226, 224, 60);
+    x.fillStyle = beam; for (const px of [300, 372, 446, 519]) x.fillRect(px, 226, 5, 60);
+    x.fillStyle = roof; MenuBG.roof(x, 412, 228, 236, 54, 4);
+    x.strokeStyle = T.edge; x.lineWidth = 1.6; x.beginPath(); x.moveTo(341, 174); x.quadraticCurveTo(412, 178, 483, 174); x.stroke();
+    x.strokeStyle = 'rgba(0,0,0,0.2)'; x.lineWidth = 1; x.beginPath(); for (let k = -8; k <= 8; k++) { x.moveTo(412 + k * 8.4, 178); x.lineTo(412 + k * 15.6, 226); } x.stroke();
+    x.fillStyle = beam; x.fillRect(390, 238, 44, 34); c.windows.push({ x: 393, y: 241, w: 38, h: 28, p: 1 });
+    // 一階
+    x.fillStyle = wall; x.fillRect(262, 304, 300, 112);
+    x.fillStyle = roof; MenuBG.roof(x, 412, 306, 312, 28, 2);
+    x.strokeStyle = T.edge; x.lineWidth = 1.4; x.beginPath(); x.moveTo(318, 278); x.lineTo(506, 278); x.stroke();
+    x.fillStyle = beam; for (const px of [262, 322, 498, 557]) x.fillRect(px, 304, 5, 112); x.fillRect(262, 410, 300, 6);
+    x.fillStyle = day ? '#3a2a24' : '#0e1024'; x.fillRect(327, 322, 171, 90); // 店の口
+    if (day) { // 開いた店の中：棚と品物
+      x.fillStyle = '#6a4a34'; for (const sy of [350, 372, 394]) x.fillRect(334, sy, 157, 3);
+      const cs = ['#c86a4a', '#5a86b0', '#d8b04a', '#7a9a5a', '#a86a9a'];
+      for (const sy of [350, 372, 394]) for (let px = 338; px < 486; px += 11 + r.next() * 8) { const h = 7 + r.next() * 9; x.fillStyle = cs[Math.floor(r.next() * 5)]; x.fillRect(px, sy - h, 7 + r.next() * 3, h); }
+    } else { x.fillStyle = '#262a4e'; for (let px = 330; px < 496; px += 14) x.fillRect(px, 324, 11, 88); } // 夜は板戸
+    // のれんと看板
+    if (day) for (let i = 0; i < 5; i++) { x.fillStyle = '#3a4a86'; x.fillRect(328 + i * 34, 320, 32, 26); x.fillStyle = 'rgba(255,255,255,0.8)'; x.beginPath(); x.arc(344 + i * 34, 333, 4.5, 0, TAU); x.fill(); }
+    x.fillStyle = day ? '#8a5a38' : '#2a2444'; x.fillRect(352, 286, 120, 26); x.strokeStyle = beam; x.lineWidth = 2; x.strokeRect(352, 286, 120, 26);
+    x.font = `800 17px ${FONT_JP}`; x.textAlign = 'center'; x.textBaseline = 'middle'; x.fillStyle = day ? '#ffeec0' : '#8e88b4'; x.fillText('霧雨店', 412, 300);
+    // 樽と木箱
+    for (const [bx, bw, bh] of [[276, 34, 30], [522, 30, 26]]) { x.fillStyle = day ? '#9a6e48' : '#262444'; x.fillRect(bx, 416 - bh, bw, bh); x.fillStyle = beam; x.fillRect(bx, 416 - bh + 5, bw, 3); x.fillRect(bx, 416 - 9, bw, 3); }
+    x.fillStyle = T.light; x.fillRect(0, 0, SCREEN_W, SCREEN_H);
+  }
+}
+
+let sharedEndingBG = null;
+function endingBG() { return sharedEndingBG || (sharedEndingBG = new EndingBG()); }
+
+</script>
 <script data-file="js/feedback.js">
 'use strict';
 // ============================================================
@@ -13971,7 +14526,7 @@ class ManualScene {
     ctx.font = `12px ${FONT_JP}`;
     ctx.fillStyle = 'rgba(220,210,255,0.8)';
     const last = this.page === MANUAL_PAGES.length - 1;
-    ctx.fillText(Input.isTouch ? (last ? 'タップで戻る' : 'タップで次のページ') : `←→：ページ　Z：${last ? '戻る' : '次へ'}　X：戻る`, SCREEN_W / 2, 462);
+    ctx.fillText(Input.isTouch ? `${last ? 'タップで戻る' : 'タップで次のページ'}${this.page ? '　左がわをタップで前のページ' : ''}` : `←→：ページ　Z：${last ? '戻る' : '次へ'}　X：戻る`, SCREEN_W / 2, 462);
     drawBackButton(ctx);
   }
   drawStory(ctx) {
@@ -13980,7 +14535,7 @@ class ManualScene {
     ctx.fillStyle = '#ece6ff';
     let y = 122;
     for (const para of INTRO_TEXT) {
-      for (const ln of wrapText(ctx, para, 250)) { ctx.fillText(ln, 40, y); y += 20; }
+      for (const ln of wrapPhrase(ctx, para, 250)) { ctx.fillText(ln, 40, y); y += 20; }
       y += 6;
     }
     this.head(ctx, '操作', 330, 96);
@@ -14023,7 +14578,7 @@ class ManualScene {
     this.head(ctx, '霊力', 330, 96);
     ctx.font = `13px ${FONT_JP}`;
     ctx.fillStyle = '#ece6ff';
-    ['1.00 ごとに、いっしょに撃つ玉が増える（4 つまで）。', '最大になった瞬間、画面の弾が消える。', '被弾すると 0.50 下がる。'].forEach((s, i) => ctx.fillText(s, 330, 122 + i * 20, 292));
+    ['1.00 ごとに、いっしょに撃つ玉が増える（4 つまで）。', '最大になった瞬間、画面の弾が消える。', '被弾すると 0.50 下がる（1.00 までは残る）。'].forEach((s, i) => ctx.fillText(s, 330, 122 + i * 20, 292));
     this.head(ctx, '高速と低速', 330, 200);
     const kinds = PLAYER_IDS.flatMap(id => PLAYER_TYPES[id].shotDesc.map((s, k) => [k ? '' : CHARA_INFO[id].name, s]));
     this.rows(ctx, kinds, 330, 226, 20, 74, 12);
@@ -14145,21 +14700,24 @@ class EndingScene {
     this.frame = 0;
     this.pageFrame = 0;
   }
-  enter() { Sound.playBgm('title'); }
+  enter() { Sound.playBgm('title'); this.showScene(true); }
+  // ページに合う景色（js/endingbg.js の ENDING_SCENES）
+  showScene(now) { const s = ENDING_SCENES[this.g.charId]; endingBG().show(s[Math.min(this.page, s.length - 1)], now); }
   update() {
     this.frame++;
     this.pageFrame++;
-    menuBG().update();
+    endingBG().update();
     const total = this.data.pages.length + 1;
     if ((Input.pressed('shot') || Input.anyTap()) && this.pageFrame > 30) {
       this.page++;
       this.pageFrame = 0;
       if (this.page >= total) Game.setScene(new StaffRollScene(this.g)); // エンドロールのあとにリザルト（2.16.0）
+      else this.showScene(false);
     }
   }
   draw(ctx) {
-    menuBG().draw(ctx);
-    ctx.fillStyle = 'rgba(0,0,10,0.45)';
+    endingBG().draw(ctx);
+    ctx.fillStyle = 'rgba(0,0,10,0.16)'; // 文の後ろには帯があるので、景色はうすく暗くするだけ
     ctx.fillRect(0, 0, SCREEN_W, SCREEN_H);
     const a = Math.min(1, this.pageFrame / 30);
     ctx.globalAlpha = a;
@@ -14227,7 +14785,7 @@ class StaffRollScene {
   get done() { return this.scroll >= this.end; }
   update() {
     this.frame++;
-    menuBG().update();
+    endingBG().update();
     if (!this.done) {
       const fast = Input.down('shot') || Input.dragging;
       this.scroll = Math.min(this.end, this.scroll + STAFF_ROLL_SPEED * (fast ? 5 : 1));
@@ -14241,8 +14799,10 @@ class StaffRollScene {
     }
   }
   draw(ctx) {
-    menuBG().draw(ctx);
-    ctx.fillStyle = 'rgba(4,2,16,0.72)';
+    // 流れるあいだに、人里の夜が明けていく
+    const k = Math.max(0, Math.min(1, (this.scroll / this.end - 0.25) / 0.7));
+    endingBG().drawBetween(ctx, 'village:night', 'village:dawn', k);
+    ctx.fillStyle = `rgba(4,2,16,${0.42 + 0.06 * k})`;
     ctx.fillRect(0, 0, SCREEN_W, SCREEN_H);
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
@@ -14287,17 +14847,21 @@ class ResultScene {
     this.g = g;
     this.kind = kind;
     this.frame = 0;
-    this.newRecord = g.saveHiScore();
+    g.saveHiScore();
+    this.newRecord = !!g.newRecord;
     // 下に出す項目（2.24.0）。プラクティス（本編の面）は面の選びなおしもできる。エキストラをクリアしたときは「タイトルへ」を選んでおく
     const retry = { id: 'retry', label: 'もう一度' }, stage = { id: 'stage', label: '面を選びなおす' }, title = { id: 'title', label: 'タイトルへ' };
     this.items = kind === 'clear' ? [title] : g.practice && !g.extra ? [retry, stage, title] : [retry, title];
     this.sel = kind === 'extra' ? this.items.length - 1 : 0;
     this.rects = [];
+    // クリアしたあとは、屋敷のない景色（本編は朝、エキストラは夕暮れの人里）。それ以外はメニューと同じ背景
+    this.after = kind === 'clear' ? 'village:dawn' : kind === 'extra' ? 'village:dusk' : null;
+    if (this.after) endingBG().show(this.after, true);
   }
   enter() { if (this.kind !== 'clear') Sound.playBgm('title'); }
   update() {
     this.frame++;
-    menuBG().update();
+    (this.after ? endingBG() : menuBG()).update();
     if (this.frame <= 40) return; // 表を見る前の連打で始まらないように
     if (this.items.length > 1) this.sel = menuMove(this.sel, this.items.length);
     const tap = menuTapIndex(this.rects);
@@ -14312,8 +14876,8 @@ class ResultScene {
     }
   }
   draw(ctx) {
-    menuBG().draw(ctx);
-    ctx.fillStyle = 'rgba(0,0,10,0.6)';
+    (this.after ? endingBG() : menuBG()).draw(ctx);
+    ctx.fillStyle = this.after ? 'rgba(0,0,10,0.42)' : 'rgba(0,0,10,0.6)';
     ctx.fillRect(0, 0, SCREEN_W, SCREEN_H);
     const g = this.g;
     const title = { clear: 'All Clear!', extra: 'Extra Clear!', practice: 'Practice Result', gameover: 'Game Over' }[this.kind];
