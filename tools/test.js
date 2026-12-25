@@ -1088,7 +1088,7 @@ test('2.22.0：ちょこっとプレイ（道中 1/3・会話なし・ボスの�
   for (const [st, v] of Object.entries(r.road)) {
     const k = v.chokotto.road / v.normal.road;
     assert(v.normal.inRoad === false && v.chokotto.inRoad === false && v.chokotto.chokotto, `${st}面の道中が終わらない: ${JSON.stringify(v)}`);
-    assert(k > 0.25 && k < 0.42 && v.chokotto.dlg === 0, `${st}面の道中の長さ: ふつう ${v.normal.road}・ちょこっと ${v.chokotto.road}（${(k * 100).toFixed(0)}%。予定 1/3）・会話 ${v.chokotto.dlg}`);
+    assert(k > 0.25 && k < 0.4 && v.chokotto.dlg === 0, `${st}面の道中の長さ: ふつう ${v.normal.road}・ちょこっと ${v.chokotto.road}（${(k * 100).toFixed(0)}%。予定 1/3）・会話 ${v.chokotto.dlg}`);
     assert(v.chokotto.enemies <= v.normal.enemies * 1.2, `${st}面：画面の敵が本編より多い: ふつう ${v.normal.enemies}・ちょこっと ${v.chokotto.enemies}`);
     assert(v.chokotto.mid > 300, `${st}面：ちょこっとプレイに中ボスが出ない: ${JSON.stringify(v.chokotto)}`);
     if (process.env.ROAD) console.log(`    ${st}面 ${(k * 100).toFixed(0)}%　敵 ${v.normal.enemies}→${v.chokotto.enemies}　中ボス ${v.normal.mid}→${v.chokotto.mid}`);
@@ -2709,7 +2709,7 @@ test('2.27.0：一時停止から戻ると、短い間のあと動き出す（�
   const r = await page.evaluate(() => {
     const out = {}, start = o => { Game.setScene(new GameScene({ difficulty: 1, character: 'reimu', stage: 0, seed: 1, ...o })); T.step(200); };
     const waited = () => { const f = G.frame; let n = 0; while (G.frame === f && n < 200) { T.step(1); n++; } return n; };
-    start({}); G.openPause(); T.step(10); G.closePause(); out.wait = waited();
+    start({}); G.openPause(); T.step(10); G.shake = 30; G.closePause(); out.shake = [G.shake, Game.shaking].join(); out.wait = waited();
     G.openPause(); T.step(10); G.closePause(); T.step(5);
     const b = G.player.bombs ?? G.bombs; Input.just.bomb = true; const f = G.frame; T.step(1); out.bomb = [G.frame - f, !!G.player.bomb || (G.player.bombs ?? G.bombs) < b].join();
     // 待っているあいだも、もう一度止められる
@@ -2723,7 +2723,7 @@ test('2.27.0：一時停止から戻ると、短い間のあと動き出す（�
     G.dialogue = { update() {}, draw() {} }; G.openPause(); G.closePause(); out.talk = G.resumeWait; G.dialogue = null;
     return out;
   });
-  assert(r.wait === 46 && r.bomb === '1,true' && r.again && r.talk === 0, `戻るとき: ${JSON.stringify(r)}`);
+  assert(r.wait === 46 && r.bomb === '1,true' && r.again && r.talk === 0 && r.shake === '0,false', `戻るとき: ${JSON.stringify(r)}`); // 止まった絵は揺らさない
   assert(r.main === 'resume,retry,title' && r.extra === 'resume,retry,title' && r.practice === 'resume,retry,stage,title' && r.stage, `項目: ${JSON.stringify(r)}`);
   assert(r.blur && !r.touch, `窓を離れたとき: ${JSON.stringify(r)}`);
 });
@@ -2752,6 +2752,21 @@ test('2.27.0：記録に残らないプレイではハイスコア欄が動か�
   assert(r.surv === '耐久スペル|耐久スペル|', `耐久の説明: ${r.surv}`);
   assert(r.gap === 40, `スペルの間: ${r.gap}`);
   assert(/^1+$/.test(r.reimu) && r.marisa === '11001', `エンディングの立ち絵: ${r.reimu} ${r.marisa}`);
+});
+
+test('2.27.0：ちょこっとプレイの印の波では、本編の同じ波と同じ数の敵が出る（印を付けた同じコマで出す敵も）', async ({ page }) => {
+  const r = await page.evaluate(() => {
+    const count = (stage, chokotto) => {
+      Game.setScene(new GameScene({ difficulty: 1, character: 'reimu', stage, chokotto, practice: !chokotto, seed: 5 })); const g = G; g.cheat = true;
+      const se = window.spawnEnemy, falling = ['tileobj', 'paper', 'kedama']; let n = 0; // 降ってくるものは、前の波の残りが混ざるので数えない
+      window.spawnEnemy = o => { const e = se(o); if (g.inRoad && !g.boss && g.roadShow && e.alive && !falling.includes(o.kind)) n++; return e; };
+      for (let f = 0; f < 60000 && g.inRoad !== false; f++) { Game.update(); if (g.dialogue) { g.dialogue.i = g.dialogue.lines.length; g.dialogue.done = true; } }
+      window.spawnEnemy = se;
+      return n;
+    };
+    return [0, 1, 2, 3, 4, 5].map(st => [count(st, false), count(st, true)].join('→'));
+  });
+  for (const [i, v] of r.entries()) { const [a, b] = v.split('→').map(Number); assert(a > 0 && a === b, `${i + 1}面の印の波の敵（本編→ちょこっと）: ${r.join(' ')}`); }
 });
 
 // ------------------------------------------------------------

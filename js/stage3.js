@@ -367,7 +367,7 @@ STAGES.push({
     yield* zigzag(14, 'yellow', 'orange', 'rice');
     yield* waitClear(300);
     g.roadShow = true; // ちょこっとプレイでも遊ぶ波（false まで）
-    yield* seatSwap(8);
+    yield* seatSwap(g.chokotto ? 5 : 8); // ちょこっとプレイは 5回（8回だと、道中が本編の4割をこえる。2.27.0）
     yield* waitClear(200);
     g.roadShow = false;
 
