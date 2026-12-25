@@ -69,9 +69,9 @@
 | ステージ | js/stage1〜6.js・js/extra.js | `STAGES.push({ name, nameEn, bg, bgm, bosses, zako, *script(g), *boss(g) })`。`script` は道中、`boss` はボス戦。`bosses` はその面のボスの一覧（攻撃・曲・見た目）、`zako` は道中のザコの絵 |
 | 面の数・エキストラ | js/game.js | `MAIN_STAGE_COUNT`（本編6面。すべてある）、`EXTRA_STAGES`（js/extra.js の八重 神世羅の面）、`EXTRA_UNLOCK`（解放の条件）、`allStages()`（本編＋エキストラの一覧） |
 | コルーチン | js/util.js `TaskRunner` | ジェネレータ関数で書き、`yield n` で n フレーム待つ |
-| ボス | game.js `spawnStageBoss` / `fight` / `bossDown` | 攻撃は `{ type: 'non' か 'spell', name, hp, time, survival, minDiff, *script(b, g) }` の配列。`startBossTest` ですぐ試せる |
+| ボス | game.js `spawnStageBoss` / `fight` / `bossDown` | 攻撃は `{ type: 'non' か 'spell', name, hp, time, survival, minDiff, *script(b, g) }` の配列。`startBossTest` ですぐ試せる。攻撃の中で `b.noBody = true` にすると、その攻撃のあいだだけ体当たりなし（次の攻撃で `fight` が戻す。2面の守符の Easy・Normal。2.26.0） |
 | 弾 | js/bullets.js | `fire` / `fireRing` / `fireFan`、全方位ワインダー `omniWinder`・回る全方位弾 `omniRings`（2.19.0。`b.tasks.add` で攻撃に重ねる）。難易度ごとの値は `dv(Easy, Normal, Hard, Lunatic)`（5つ目に書けば Extra の値）。弾の形と色は js/sprites.js の `BTYPES`・`BCOL`（オプションの「弾の見た目」がスプライトなら `img/bullets.png` の `BULLET_SHEET`。試験用。2.19.0）。弾は使い回さない（覚えておいた弾の `alive` を見てよい） |
-| 方違え（凶方） | js/extra.js | エキストラだけ。`setKyou(g, 方角)`（八方の番号 / `'boss'` / `'all'` / `null`）。凶方へ動くと祟りがたまり、凶方の端から弾が来る。左下の方位盤で知らせる |
+| 方違え（凶方） | js/extra.js | エキストラだけ。`setKyou(g, 方角)`（八方の番号 / `'boss'` / `'all'` / `null`）。凶方へ動くと祟りがたまり、凶方の端から弾が来る。左下の方位盤で知らせる。自機のまわりにも、凶方（赤）と次の凶方（金）の弧を半径 46 でいつも出す（`drawKyouDial`。会話のあいだは出さない。2.26.0） |
 | 自機 | js/player.js `PLAYER_TYPES` | 速さ・当たり判定・色・絵・ショット・オプション・ボムを1人ずつまとめてある。`PLAYER_IDS` が並び順 |
 | キャラクターの絵 | js/characters.js | `CHARA_INFO`（名前・肩書き・画像）、`CHARA` と `drawChibi`（キャンバスで描く絵） |
 | 画像 | js/images.js `IMAGE_FILES` | `img/` のPNG。読み込み前は `Images.get()` が null なので、描く側で代わりを用意する |
@@ -81,7 +81,7 @@
 | 音声の素材 | audio/ | もらった音声の素材（ゲームは直接読まない）。一覧・切ったところ・使い方は `audio/README.md` |
 | ゲームの名前 | js/util.js `GAME_INFO` | タイトル・ロゴ・ブラウザのタブ（index.html の `<title>` と README にも同じ名前） |
 | メニューの背景 | js/menubg.js `MenuBG` | タイトルなどのメニュー画面で共有する背景（青空・古びた人里の家々・そびえたつ屋敷の影） |
-| ステージの背景 | js/backgrounds.js | 弾と見分けやすくする層 `drawBgVeil`（強さは `BG_VEIL`・`SPELL_BG_VEIL`。2.21.0）。1面 `VillageRoofBG`・2面 `BugHouseBG`・3面 `BackstreetBG`（`event('mansion')`）・4面 `RoomsBG`・5面 `CollapseBG`・6面 `RubbleSkyBG`・エキストラ `CompassRealmBG`（はじめは西日の人里と瓦礫 `DuskRubbleBG`。`event('compass')` で方位盤の異界へ）、スペルカードの背景 `drawSpellBG` |
+| ステージの背景 | js/backgrounds.js | 弾と見分けやすくする層 `drawBgVeil`（強さは `BG_VEIL`・`SPELL_BG_VEIL`。2.21.0）。1面 `VillageRoofBG`・2面 `BugHouseBG`・3面 `BackstreetBG`（`event('mansion')`）・4面 `RoomsBG`・5面 `CollapseBG`・6面 `RubbleSkyBG`・エキストラ `CompassRealmBG`（はじめは西日の人里と瓦礫 `DuskRubbleBG`。`event('compass')` で方位盤の異界へ）、スペルカードの背景 `drawSpellBG`。`BG_VEIL` の `tint`・`tintA` は面の色み（1・2・3・5面。明るさを変えない「color」の重ね方。スペルカードのあいだは消える。2.26.0） |
 | ちょこっとプレイ | js/game.js `CHOKOTTO_ROAD`・`CHOKOTTO_CUT`・`chokottoRoad` | 時短で遊ぶモード（2.22.0）。道中 1/3・会話なし・ボスの攻撃を省く。`GameScene.chokotto`、道中を飛ばすあいだは `G.roadSkip` |
 | 管理者ページ | js/admin.js | 画面左上の隠しボタン → PIN（3段階）→ キー入力 → 管理者ページ |
 | キー（特別な機能） | js/cheats.js | `CHEAT_KEYS`（キーの一覧と説明）、`Cheats.on`、`Party`（キーの演出の一つ） |
@@ -90,6 +90,7 @@
 | 数字の書体 | js/util.js `FONT_NUM` | 数字はすべて `FONT_NUM`（明朝）で描く。英字の書体 `FONT_EN` は 0 が「o」、1 が「ı」に見える（2.24.0） |
 | 自機の弾の絵 | js/sprites.js `PSHOT_ART` | 先に描いておき、`PShot.draw` は貼るだけ（2.24.0）。当たりの判定は js/player.js のまま |
 | 敵の弾のふち | js/sprites.js `addBulletEdge` | 「標準」の弾に暗いふち（2.24.0）。`img/bullets.png` のスプライトには付かない |
+| 形ごとの弾の色 | js/sprites.js `BCOL_BY_TYPE` | `'形:色'` で `BCOL` を上書きする。煤の小弾だけ芯を明るい灰にしている（2.26.0） |
 | 演出の層 | js/effects.js `Fx.draw(ctx, 層)` | 層1（命中・撃破・攻撃の切れ目・宣言）は敵弾の下、層0は敵弾の上（2.24.0）。爆発で敵弾を隠さない |
 | 一時停止中の音量 | js/audio.js `Sound.duck` | BGM に掛ける倍率（ふだん 1、一時停止中 0.35）。`applyVolume` で反映し、画面が変わると `Game.setScene` が戻す（2.24.0） |
 | 画面に映す範囲 | js/main.js `Game.view` | `VIEW_WIDE`（640×480）と `VIEW_TALL`（24,8 から 400×632。縦持ちのスマホのゲーム中だけ。`TALL_PHONE`）。ゲーム中の描画は `SCREEN_W`・`SCREEN_H` でなく `Game.view` を見る。指の位置は `Input.toLogical`（2.24.0） |
@@ -101,8 +102,15 @@
 | 隠しボタンと縦持ち | index.html `body.tall-tight` | 縦持ちで余白が 32px に足りないとき、遊んでいるあいだだけ隠しボタンを押せなくする（js/main.js `resize`。2.25.0） |
 | 画面のまん中の文字 | js/game.js `MSG_FADE`・`talk` | 会話のあいだに出た文字は止めて、終わってから出す。`talk` は出ている文字が読めるまで長くて 50 フレーム待つ（2.25.0） |
 | 会話で出るボスの名前 | js/dialogue.js `bossTitle.low` | 会話つきの登場は、会話の枠のすぐ上に出す。ちょこっとプレイは前の高さ（2.25.0） |
-| 方違えの説明 | js/extra.js `kyouHelp` | ジェネレーター（`yield*` で呼ぶ）。金神戦の前に 3.5 秒、`kyou.demo` のあいだは祟りがたまらない（2.25.0） |
+| 方違えの説明 | js/extra.js `kyouHelp` | ジェネレーター（`yield*` で呼ぶ）。金神戦の前に 3.5 秒、`kyou.demo` のあいだは祟りがたまらない（2.25.0）。消えるのは時間切れか 1.5 秒たってからの Z だけ（指では飛ばさない）。説明のあいだだけ、金（次の凶方）の見本を出す（2.26.0） |
 | 操作説明 | js/menus.js `ManualScene` | 3ページ。書いてある数字と動きは、定数とゲームの中身に合わせる（動きを変えたら見直す。2.25.0） |
+| エンディングの景色 | js/endingbg.js `EndingBG`・`ENDING_SCENES`・`endingBG()` | エンディング・エンドロール・クリアしたあとのリザルトの背景。屋敷のない景色（場所 × 時刻）。ゲームオーバーと練習のリザルトはメニューの背景のまま（2.26.0） |
+| 会話の折り返し | js/util.js `wrapPhrase`・`WORD_KEEP`、js/dialogue.js | `Intl.Segmenter` で言葉の切れ目を探す。行の 55% より後ろ、なければ残りが1行に収まる場合だけ 30% より後ろで折る。途中で切れる名前や言葉は `WORD_KEEP` に足す。文の全体で1回だけ決める（`Dialogue.wrap`）。お話のページと、エンディングの `wrapSentence` で文の切れ目がないときも使う（2.26.0） |
+| 数え言葉 | js/effects.js `countWord` | 6面の手鞠唄。画面のまん中に大きくうすく、層1（敵弾の下。2.26.0） |
+| 道中の編隊 | js/stage3.js `seatSwap`・js/stage4.js `fusumaGates`・js/stage5.js `yanariMarch` | 3〜5面の中ボスのすぐ前（2.26.0）。敵は道中の台本の中（`yield*`）で出す。`G.tasks` に足した別の台本は、ちょこっとプレイで飛ばしている区間の外で動き、中ボス戦に残る |
+| ハイスコアの表示 | js/game.js `saveHiScore`・`newRecord`・`HISCORE_START` | 保存は記録以上のとき。「ハイスコア更新！」は、画面に出ていた値（記録がなければ 1,000,000）をこえたときだけ（`ResultScene` は `g.newRecord` を見る。2.26.0） |
+| コンティニューの「あきらめる」 | js/game.js `continueMenu.ask` | 「はい／いいえ」をたずねる（はじめは「いいえ」。X で戻る。2.26.0） |
+| 霊力の下限 | js/game.js `onPlayerDeath` | 被弾で 0.50 下がるが、1.00 より下にはしない（2.26.0） |
 
 ### 保存データ（localStorage、頭に `zashiki.` が付く）
 
@@ -121,7 +129,7 @@
 
 - **ステージ・ボス**：`STAGES` の `bosses`（管理者ページの一覧・ボスの攻撃を試す機能・テストが使う）、`STORY`、`README.md` のステージ表。
   5面・6面・エキストラの足し方は `docs/CONTENT_GUIDE.md` の「面の数とエキストラステージ」
-- **自機**：`PLAYER_TYPES`、`CHARA_INFO`、全ステージの `STORY` と `ENDINGS`（書き忘れはテストが見つける）
+- **自機**：`PLAYER_TYPES`、`CHARA_INFO`、全ステージの `STORY` と `ENDINGS`、js/endingbg.js の `ENDING_SCENES`（書き忘れはテストが見つける）
 - **キャラクター**：`CHARA_INFO`（絵は `CHARA` か画像）。管理者ページの一覧は自動で出る（ザコだけ `showCharacters()` に手で書く）
 - **画像**：`img/` に置いて `IMAGE_FILES` に登録（背景は透明にする）。README の画像の一覧
 - **キー**：`CHEAT_KEYS` に足す（管理者ページのデータベースの一覧に自動で出る）。テストの「キーの効果」
