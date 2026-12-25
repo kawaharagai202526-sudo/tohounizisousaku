@@ -61,7 +61,7 @@ function chokottoCut(id, phases) {
 function* chokottoRoad(g, gen) {
   const sub = new TaskRunner();
   // run のあいだに台本が足した小さな台本を、sub に入れる
-  const inRoad = run => { const main = g.tasks; g.tasks = sub; try { return run(); } finally { g.tasks = main; } };
+  const inRoad = run => { const main = g.tasks; g.tasks = sub; g.roadScript = true; try { return run(); } finally { g.tasks = main; g.roadScript = false; } };
   let pending = 0; // いまの待ちの残り
   // 台本を1フレーム進める。終わったら false
   const tick = () => {
@@ -74,14 +74,12 @@ function* chokottoRoad(g, gen) {
     inRoad(() => sub.update());
     return true;
   };
-  const playing = () => g.roadShow || g.boss || g.dialogue || g.enemies.some(e => e.midboss); // 1面の Easy/Normal の中ボスはザコのしくみ
   g.roadShow = false;
   try {
     for (;;) {
-      if (!playing()) {
+      if (!g.roadPlaying()) {
         // 飛ばす：敵・弾・レーザーを出さずに（g.roadSkip）、台本だけを1フレームのうちに進める
-        g.roadSkip = true;
-        try { for (let n = 0; n < CHOKOTTO_SKIP_MAX && !playing(); n++) if (!tick()) return; } finally { g.roadSkip = false; }
+        for (let n = 0; n < CHOKOTTO_SKIP_MAX && !g.roadPlaying(); n++) if (!tick()) return;
       } else if (!tick()) return;
       yield;
     }
@@ -184,7 +182,7 @@ class GameScene {
     this.spellPractice = !!opts.spellPractice; // スペルカード練習（2.25.0。1枚だけ・残機 0・ボムなし。practice も true）
     this.practiceEnd = null;                   // スペルカード練習が終わったときの項目
     this.chokotto = !!opts.chokotto;           // ちょこっとプレイ（2.22.0）
-    this.roadSkip = false;                     // ちょこっとプレイで道中を飛ばしているところ（敵・弾を出さない）
+    this.roadScript = false;                   // ちょこっとプレイで、道中の台本（と台本が足した小さな台本）を進めているあいだ
     this.roadShow = false;                     // ちょこっとプレイでも遊ぶ波（面の台本が印を付ける。ほかのモードでは見ない）
     this.extra = !!opts.extra;                // エキストラステージ
     this.stages = this.extra ? EXTRA_STAGES : STAGES;
@@ -222,6 +220,12 @@ class GameScene {
 
   // 進んでいないあいだ（一時停止・コンティニュー・スペルカード練習が終わった画面）。画面の揺れも止める
   get halted() { return this.paused || !!this.continueMenu || !!this.practiceEnd; }
+
+  // ちょこっとプレイで道中を飛ばしているところ（敵・弾・レーザーを出さない）。出すか出さないかは、出すそのときの印で決める
+  // （先に決めておくと、印を付けたのと同じコマに出る波の最初の敵が消え、印を外したのと同じコマの敵が残る。2.27.0）
+  get roadSkip() { return this.roadScript && !this.roadPlaying(); }
+  // ちょこっとプレイで飛ばさずに遊ぶところ：印の波（roadShow）・中ボス（1面の Easy/Normal はザコのしくみ）・会話
+  roadPlaying() { return this.roadShow || !!this.boss || !!this.dialogue || this.enemies.some(e => e.midboss); }
 
   // タイトルへ戻るときに選んでおく項目（遊んだ種類）
   get titleItem() { return this.spellPractice ? 'practice' : this.extra ? 'extra' : this.chokotto ? 'chokotto' : this.practice ? 'practice' : 'start'; }
