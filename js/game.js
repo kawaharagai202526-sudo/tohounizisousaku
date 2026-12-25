@@ -23,6 +23,7 @@ const PRACTICE_POWER = [100, 250, 400, 400, 400, 400]; // プラクティス開�
 const EXTRA_POWER = 400;                               // エキストラステージ開始時の霊力
 const REVENGE_KINDS = new Set(['fairy', 'foot', 'kedama', 'hand', 'handEye', 'bug', 'bigfairy']);
 const HISCORE_START = 1000000;                         // 記録がないときに出しておくハイスコア
+const RESUME_WAIT = 45;                                // 一時停止から戻るとき、動き出すまでのフレーム数
 const MSG_FADE = 20;                                   // 画面のまん中の文字が消えるまでのフレーム数
 const MAX_CONTINUES = 3;                               // コンティニューできる回数（2.14.0 でユーザーの指定「上限は３回」）
 
@@ -212,6 +213,7 @@ class GameScene {
     this.messages = [];
     this.cheat = false;                       // テスト用の無敵
     this.usedKeys = Cheats.anyOn();           // 管理者ページのキーを使ったか
+    this.resumeWait = 0;                      // 一時停止から戻って、動き出すまでの残りフレーム
     this.hiscoreSaved = null;                 // ハイスコアを更新したか（終わったときに決まる）
     this.kanaSeen = new Set();                // 会話で読み仮名を出したキャラクターの名前（読み仮名は登場したときだけ出す）
     // 描画が update より先に呼ばれても大丈夫なように、ここでステージを組み立てる
@@ -395,13 +397,14 @@ class GameScene {
     return true;
   }
 
-  // ハイスコアを保存する（キーを使ったプレイ・コンティニューしたプレイ・プラクティス・ちょこっとプレイは保存しない）。更新したら true
+  // ハイスコアに残るプレイか（キーを使ったプレイ・コンティニューしたプレイ・プラクティス・ちょこっとプレイは残らない）
+  get countsForRecord() { return !this.practice && !this.chokotto && !this.cheat && !this.usedKeys && this.continues === 0; }
+  // ハイスコアを保存する（残らないプレイでは保存しない）。更新したら true
   // newRecord：画面に出ていたハイスコア（記録がないときは HISCORE_START）をこえたか。「ハイスコア更新！」はこのときだけ出す
   saveHiScore() {
     if (this.hiscoreSaved !== null) return this.hiscoreSaved;
     const prev = Store.get(this.hiKey, 0);
-    const ok = !this.practice && !this.chokotto && !this.cheat && !this.usedKeys && this.continues === 0
-      && this.score > 0 && this.score >= prev;
+    const ok = this.countsForRecord && this.score > 0 && this.score >= prev;
     if (ok) Store.set(this.hiKey, Math.floor(this.score));
     this.hiscoreSaved = ok;
     this.newRecord = ok && this.score > Math.max(prev, HISCORE_START);
@@ -420,6 +423,13 @@ class GameScene {
     if (this.continueMenu) { this.updateContinue(); return; }
     if (this.paused) { this.updatePause(); return; }
     if (Input.pressed('pause') || (Input.isTouch && document.hidden)) { this.openPause(); return; }
+    // 一時停止から戻ったすぐは、少しだけ止まったまま待つ（弾の中へいきなり戻らないように）。ボムを押したら、待たずに動き出す
+    if (this.resumeWait > 0) {
+      this.resumeWait--;
+      Input.dropMove(); // 待つあいだになぞったぶんで、自機が飛ばないように
+      if (!Input.pressed('bomb')) return;
+      this.resumeWait = 0;
+    }
 
     this.frame++;
     this.stageFrame++;
@@ -493,7 +503,8 @@ class GameScene {
     if (this.cutin && ++this.cutin.frame > 90) this.cutin = null;
     if (this.shake > 0) this.shake--;
     if (this.flash && (this.flash.a -= 0.03) <= 0) this.flash = null;
-    if (this.score > this.hiScore) this.hiScore = this.score;
+    // 記録に残らないプレイ（プラクティス・ちょこっとプレイ・コンティニューのあとなど）では、記録の数を動かさない
+    if (this.countsForRecord && this.score > this.hiScore) this.hiScore = this.score;
   }
 
   // 撃てるか（ボムも）。会話のあいだと、演出のために止めているあいだ（holdFire。エキストラで金神の弾が栂尾を撃ち落とすところ）は撃てない
@@ -748,6 +759,7 @@ class GameScene {
   }
   closePause() {
     this.paused = false;
+    this.resumeWait = this.dialogue ? 0 : RESUME_WAIT;
     Input.dropMove(); // 止まっているあいだになぞったぶんで、自機が飛ばないように
     Sound.duck = 1;
     Sound.applyVolume();
@@ -759,9 +771,12 @@ class GameScene {
     return [
       { id: 'resume', label: 'ゲームを再開' }, { id: 'retry', label: '最初からやり直す' },
       ...(this.spellPractice ? [{ id: 'cards', label: 'カードを選びなおす' }] : []),
+      ...(this.canPickStage ? [{ id: 'stage', label: '面を選びなおす' }] : []),
       { id: 'title', label: 'タイトルに戻る' },
     ];
   }
+  // 面を選びなおせるか（本編の面のプラクティス。リザルトと同じ）
+  get canPickStage() { return this.practice && !this.extra && !this.spellPractice && !this.opts.bossTest; }
   updatePause() {
     this.pauseFrame++;
     const items = this.pauseItems, n = items.length;
@@ -790,11 +805,12 @@ class GameScene {
     this.pauseSel = id ? 1 : Math.max(0, this.pauseItems.findIndex(it => it.id === back));
     this.pauseFrame = 0;
   }
-  // このプレイをやめて移る。'retry'：同じ条件で最初から／'cards'：スペルカード練習の一覧へ／'title'：タイトルへ
+  // このプレイをやめて移る。'retry'：同じ条件で最初から／'cards'：スペルカード練習の一覧へ／'stage'：面の一覧へ／'title'：タイトルへ
   leaveTo(id) {
     this.saveHiScore(); // やり直すときも、そこまでのハイスコアは残す
     if (id === 'retry') Game.setScene(new GameScene({ ...this.opts, seed: undefined }));
     else if (id === 'cards') Game.setScene(new SpellSelectScene(this.opts.menuDiff ?? this.opts.difficulty, this.charId, this.opts.bossTest));
+    else if (id === 'stage') Game.setScene(new StageSelectScene(this.opts.difficulty, this.charId));
     else Game.setScene(new TitleScene(this.titleItem));
   }
 
@@ -860,6 +876,8 @@ class GameScene {
       Sound.se('spell');
       this.cutin = { id: boss.id, frame: 0 };
       Fx.spellStart(boss.x, boss.y, boss.circleColor);
+      // 耐久スペルの決まりは、はじめに画面のまん中へ大きく出す（前は右上の小さい字で、ボスと弾に重なっていた）
+      if (ph.survival) Object.assign(this.msg('耐久スペル', '#bfe4ff', ['このボスは倒せない', '時間まで避けきれば取得'], 170), { y: 214 });
       this.spellBgKind = boss.def.spellBg || null;
     } else {
       this.spell = null;
@@ -921,7 +939,9 @@ class GameScene {
     this.spellBgKind = null;
     if (!last) {
       yield* boss.moveTo(clamp(boss.x, 96, FIELD_W - 96), 100, 40);
-      yield 20;
+      // スペルを取ってすぐ次もスペルのときは、「Get Spell Card Bonus!!」がカットインに消されないように、少し長く待つ
+      const next = this.bossPhases && this.bossPhases[index + 1];
+      yield spell && this.spellResult.got && next && next.type === 'spell' ? 60 : 20;
     }
   }
 
@@ -1016,6 +1036,7 @@ class GameScene {
     drawStageTitle(ctx, this);
     drawBossTitle(ctx, this);
     drawMessages(ctx, this);
+    if (this.resumeWait > 0) drawResumeRing(ctx, this);
     if (this.flash) {
       ctx.fillStyle = `rgba(${this.flash.color},${Math.max(0, this.flash.a)})`;
       ctx.fillRect(-8, -8, FIELD_W + 16, FIELD_H + 16); // 画面が揺れているときも、端に黒いすき間を出さない

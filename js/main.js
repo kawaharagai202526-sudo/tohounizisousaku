@@ -125,6 +125,10 @@ function bootGame() {
   document.addEventListener('visibilitychange', () => {
     if (document.hidden && Game.scene instanceof GameScene && !Game.scene.halted) Game.scene.openPause();
   });
+  // パソコンで、ほかの窓へ移ったとき（ページは見えたまま）も止める（2.27.0）
+  window.addEventListener('blur', () => {
+    if (!Input.isTouch && Game.scene instanceof GameScene && !Game.scene.halted) Game.scene.openPause();
+  });
 
   const start = document.getElementById('start');
   const begin = () => {

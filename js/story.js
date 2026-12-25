@@ -447,6 +447,7 @@ const STAFF_ROLL = {
 
 // エンディング（Claude が書いた仮のもの。6面をクリアするとここに来る）
 //   guest：右側に出るほかのキャラクター（from ページ目から出る）
+//   noSelf：自機の立ち絵を出さないページ（0から数える）
 const ENDINGS = {
   reimu: {
     title: '座敷わらしの新しい住処',
@@ -462,6 +463,7 @@ const ENDINGS = {
   marisa: {
     title: '霧雨の家の天井裏',
     guest: { id: 'zashiki', from: 1, happyFrom: 3 },
+    noSelf: [2, 3],
     pages: [
       '屋敷が崩れたあと、借りられていた部屋は、それぞれの家へと戻っていった。',
       '魔理沙「借りたもんは返す。……今回だけは特別だぜ」\n座敷「ほんとに、返してくれるの？」',

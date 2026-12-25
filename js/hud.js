@@ -439,10 +439,6 @@ function drawSpellName(ctx, g) {
     const bonus = g.spellFailed ? 'Failed' : padScore(g.spellBonus, 8);
     const hist = `History ${sp.history.got}/${sp.history.tried}`;
     strokeText(ctx, `Bonus ${bonus}   ${hist}`, x, y + 20, g.spellFailed ? '#a0a0b8' : '#ffe8b0', 'rgba(0,0,0,0.9)', 2.5);
-    if (b && b.phase && b.phase.survival && f < 420) { // 耐久スペルの決まり（はじめだけ）
-      ctx.font = `600 12px ${FONT_JP}`;
-      strokeText(ctx, '倒せないスペル。時間まで避けきれば取得', x, y + 38, '#bfe4ff', 'rgba(0,0,0,0.9)', 3);
-    }
   }
   ctx.globalAlpha = 1;
 }
@@ -549,6 +545,16 @@ function drawBossTitle(ctx, g) {
   ctx.globalAlpha = 1;
 }
 
+// 一時停止から戻るとき：自機のまわりの輪が縮みきったら動き出す
+function drawResumeRing(ctx, g) {
+  const k = g.resumeWait / RESUME_WAIT, p = g.player;
+  ctx.save();
+  ctx.strokeStyle = `rgba(255,255,255,${0.35 + 0.5 * (1 - k)})`;
+  ctx.lineWidth = 2;
+  ctx.beginPath(); ctx.arc(p.x, p.y, 14 + 46 * k, 0, TAU); ctx.stroke();
+  ctx.restore();
+}
+
 function drawMessages(ctx, g) {
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
@@ -556,7 +562,7 @@ function drawMessages(ctx, g) {
     if (g.dialogue && m.frame < m.life - MSG_FADE) return; // 会話のあいだは出さない（終わってから出る）
     const a = m.frame < 10 ? m.frame / 10 : m.frame > m.life - 20 ? (m.life - m.frame) / 20 : 1;
     ctx.globalAlpha = Math.max(0, a);
-    const y = 162 + i * 46;
+    const y = m.y ?? 162 + i * 46;
     ctx.save();
     if (m.pop && m.frame < 12) { // スペルカードを取ったとき：1.35倍で出て、12フレームで縮んで止まる
       const s = lerp(1.35, 1, m.frame / 12);

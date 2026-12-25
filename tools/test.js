@@ -1026,7 +1026,7 @@ test('2.21.0：背景は暗く色がうすい（弾と見分けやすい）・�
   const colorful = new Set(['4面', '6面', 'EX', 'EX 方位盤', 'hashira', 'ichimatsu', 'zashiki', 'konjin']);
   for (const [k, v] of Object.entries(r.stage)) {
     const c = colorful.has(k);
-    if (v.mean > (c ? 0.18 : 0.16) || v.p95 > (c ? 0.3 : 0.27) || v.bright > 0.003 || (!c && v.sat > 0.34)) bad.push(`${k} ${JSON.stringify(v)}`);
+    if (v.mean > (c ? 0.18 : 0.16) || v.p95 > (c ? 0.3 : 0.27) || v.bright > 0.003 || (!c && v.sat > 0.305)) bad.push(`${k} ${JSON.stringify(v)}`);
   }
   for (const [k, v] of Object.entries(r.spell)) {
     if (v.mean > 0.15 || v.p95 > 0.32 || v.bright > 0.003 || (!colorful.has(k) && v.sat > 0.68)) bad.push(`スペル ${k} ${JSON.stringify(v)}`);
@@ -1869,7 +1869,7 @@ test('2.24.0：リザルトから「もう一度」「面を選びなおす」�
       }
       // 一時停止の「タイトルに戻る」も同じ項目を選ぶ
       Game.setScene(new GameScene({ difficulty: 1, character: PLAYER_IDS[0], stage: 0, ...opts }));
-      wait(30); G.openPause(); wait(10); G.pauseSel = 2; press('shot');
+      wait(30); G.openPause(); wait(10); G.pauseSel = G.pauseItems.findIndex(i => i.id === 'title'); press('shot');
       // 通しのプレイでは「はい／いいえ」を聞かれる（2.25.0）。はじめは「いいえ」、上が「はい」
       if (Game.scene.pauseAsk) { wait(10); press('up'); wait(1); press('shot'); }
       out[name] = { ids, first, early, to, pause: where() };
@@ -2126,7 +2126,7 @@ test('2.25.0：遊んでいないあいだになぞったぶんで自機が飛�
     await touch('touchMove', [{ x: x + 60, y: y - 60, id: 2 }]);
     await page.waitForTimeout(40);
     const paused = await pos();
-    await page.evaluate(() => { G.closePause(); T.step(1); });
+    await page.evaluate(() => { G.closePause(); T.step(RESUME_WAIT + 1); }); // 動き出すまでの短い間（2.27.0）も待つ
     const resumed = await pos();
     // つけたままの指を、そのまま動かせば動く
     for (const dx of [61, 81, 101]) { await touch('touchMove', [{ x: x + dx, y: y - 60, id: 2 }]); await page.waitForTimeout(40); }
@@ -2684,6 +2684,75 @@ test('ちょこっとプレイも自動操縦で最後まで行ける（ふつ�
   assert(short.frames < normal.frames * 0.75, `ちょこっとプレイが短くない: ふつう ${normal.frames}・ちょこっと ${short.frames} フレーム`);
   console.log(`      （Normal 自動操縦：ふつう ${(normal.frames / 3600).toFixed(1)} 分・ちょこっとプレイ ${(short.frames / 3600).toFixed(1)} 分）`);
 }, { full: true });
+
+test('2.27.0：回転レーザーは、予告のあいだに通る範囲と向きを見せる（当たり判定は光ってからだけ）', async ({ page }) => {
+  const r = await page.evaluate(() => {
+    startBossTest({ boss: 'toganoo', phase: 7, diff: 1 }); G.cheat = true;
+    for (let i = 0; i < 900 && !G.lasers.length; i++) Game.update();
+    const l = G.lasers[0]; for (let i = 0; i < 20; i++) Game.update();
+    let sweeps = 0; const f = Laser.prototype.drawSweep, before = JSON.stringify([l.angle, l.frame]);
+    Laser.prototype.drawSweep = function (...a) { sweeps++; return f.apply(this, a); };
+    Game.draw();
+    const same = before === JSON.stringify([l.angle, l.frame]);
+    // 予告の扇のまん中（これから通るところ）でも、光るまでは当たらない
+    const a = l.angle + l.angVel * l.dur * 0.5, hit = l.hits(l.x + Math.cos(a) * 120, l.y + Math.sin(a) * 120, 3);
+    // 回らないレーザーは、今までどおり線だけ
+    const n = sweeps; new Laser({ x: 100, y: 100, angle: 1, warn: 40 }).draw(Game.ctx);
+    const plain = sweeps === n;
+    Laser.prototype.drawSweep = f;
+    return { sweeps: n, same, hit, plain, warn: l.angVelWarn, vel: l.angVel };
+  });
+  assert(r.sweeps >= 1 && r.same && !r.hit && r.plain && r.warn === 0 && r.vel > 0, JSON.stringify(r));
+});
+
+test('2.27.0：一時停止から戻ると、短い間のあと動き出す（ボムですぐ・会話では待たない）・窓を離れたら止まる・プラクティスは面を選びなおせる', async ({ page }) => {
+  const r = await page.evaluate(() => {
+    const out = {}, start = o => { Game.setScene(new GameScene({ difficulty: 1, character: 'reimu', stage: 0, seed: 1, ...o })); T.step(200); };
+    const waited = () => { const f = G.frame; let n = 0; while (G.frame === f && n < 200) { T.step(1); n++; } return n; };
+    start({}); G.openPause(); T.step(10); G.closePause(); out.wait = waited();
+    G.openPause(); T.step(10); G.closePause(); T.step(5);
+    const b = G.player.bombs ?? G.bombs; Input.just.bomb = true; const f = G.frame; T.step(1); out.bomb = [G.frame - f, !!G.player.bomb || (G.player.bombs ?? G.bombs) < b].join();
+    // 待っているあいだも、もう一度止められる
+    G.openPause(); T.step(3); G.closePause(); T.step(3); Input.just.pause = true; T.step(1); out.again = G.paused;
+    const items = () => G.pauseItems.map(i => i.id).join();
+    out.main = items(); start({ practice: true }); out.practice = items();
+    start({ extra: true, practice: true }); out.extra = items();
+    start({ practice: true }); G.leaveTo('stage'); out.stage = Game.scene instanceof StageSelectScene;
+    start({}); Input.isTouch = false; window.dispatchEvent(new Event('blur')); out.blur = G.paused;
+    G.closePause(); Input.isTouch = true; window.dispatchEvent(new Event('blur')); out.touch = G.paused; Input.isTouch = false;
+    G.dialogue = { update() {}, draw() {} }; G.openPause(); G.closePause(); out.talk = G.resumeWait; G.dialogue = null;
+    return out;
+  });
+  assert(r.wait === 46 && r.bomb === '1,true' && r.again && r.talk === 0, `戻るとき: ${JSON.stringify(r)}`);
+  assert(r.main === 'resume,retry,title' && r.extra === 'resume,retry,title' && r.practice === 'resume,retry,stage,title' && r.stage, `項目: ${JSON.stringify(r)}`);
+  assert(r.blur && !r.touch, `窓を離れたとき: ${JSON.stringify(r)}`);
+});
+
+test('2.27.0：記録に残らないプレイではハイスコア欄が動かない・耐久スペルの説明・続けてスペルのときの間・エンディングの立ち絵', async ({ page }) => {
+  const r = await page.evaluate(() => {
+    const out = {}, hi = o => { Game.setScene(new GameScene({ difficulty: 1, character: 'reimu', stage: 0, seed: 1, ...o })); T.step(5); const a = G.hiScore; if (o.cont) G.continues = 1; G.score = a + 5000; T.step(2); return G.hiScore - a; };
+    out.hi = [hi({}), hi({ practice: true }), hi({ chokotto: true }), hi({ cont: true })].join();
+    // 耐久スペルは、はじめにまん中で説明する。ふつうのスペルでは出さない
+    const msgs = (boss, name, diff) => { const ph = [...STAGES, ...EXTRA_STAGES].flatMap(s => s.bosses).find(b => b.id === boss).phases.filter(p => Math.min(diff, 3) >= (p.minDiff || 0));
+      startBossTest({ boss, phase: ph.findIndex(p => p.name && p.name.includes(name)) + 1, diff }); G.cheat = true; let i = 0; while (!G.spell && i++ < 900) Game.update(); return G.messages.map(m => m.text).join(); };
+    out.surv = [msgs('yanari', '時間稼ぎ', 1), msgs('konjin', '四方塞がり', 4), msgs('yanari', '夜中の家鳴り', 1)].join('|');
+    // 取得のあと、次もスペルなら長く待つ
+    const gap = failed => { startBossTest({ boss: 'yanari', phase: 1, diff: 1 }); G.cheat = true; const g = G, sp = { type: 'spell', name: 'てすと', hp: 10, time: 30, *script() { for (;;) yield; } };
+      let i = 0; while (!(g.boss && g.boss.phase) && i++ < 900) Game.update();
+      g.bossPhases = [sp, sp]; const it = g.runPhase(g.boss, sp, 0, 2); it.next(); g.spellFailed = failed; g.boss.hp = 0; let n = 0; for (let v = it.next(); !v.done; v = it.next()) n += typeof v.value === 'number' ? v.value : 1; return n; };
+    out.gap = gap(false) - gap(true);
+    // 魔理沙の3・4ページだけ、自機の立ち絵を出さない
+    const who = []; const f = window.drawPortrait; window.drawPortrait = (c, id) => { who.push(id); };
+    for (const id of ['reimu', 'marisa']) { Game.setScene(new GameScene({ difficulty: 1, character: id, stage: 0, seed: 1 })); const s = new EndingScene(G);
+      for (let i = 0; i < s.data.pages.length; i++) { who.length = 0; s.page = i; s.draw(Game.ctx); out[id] = (out[id] || '') + (who.includes(id) ? 1 : 0); } }
+    window.drawPortrait = f;
+    return out;
+  });
+  assert(r.hi === '5000,0,0,0', `ハイスコア欄: ${r.hi}`);
+  assert(r.surv === '耐久スペル|耐久スペル|', `耐久の説明: ${r.surv}`);
+  assert(r.gap === 40, `スペルの間: ${r.gap}`);
+  assert(/^1+$/.test(r.reimu) && r.marisa === '11001', `エンディングの立ち絵: ${r.reimu} ${r.marisa}`);
+});
 
 // ------------------------------------------------------------
 //  実行

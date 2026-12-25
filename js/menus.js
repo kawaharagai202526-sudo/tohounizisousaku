@@ -921,7 +921,8 @@ class EndingScene {
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
     if (this.page < this.data.pages.length) {
-      drawPortrait(ctx, this.g.charId, 130, 372, 3, this.page === 2 ? 'smug' : 'normal', this.frame);
+      // 店の前の場面（ENDINGS の noSelf）では、自機の立ち絵を出さない（「店に顔を出したかどうかは……誰も知らない。」という文に合わせる）
+      if (!(this.data.noSelf || []).includes(this.page)) drawPortrait(ctx, this.g.charId, 130, 372, 3, this.page === 2 ? 'smug' : 'normal', this.frame);
       // 右側に出るほかのキャラクター（ENDINGS の guest）
       const guest = this.data.guest;
       if (guest && this.page >= guest.from) drawPortrait(ctx, guest.id, 510, 380, 2.6, this.page >= guest.happyFrom ? 'happy' : 'normal', this.frame, true);
@@ -931,8 +932,8 @@ class EndingScene {
       const h = lines.length * 30 + 40;
       const band = ctx.createLinearGradient(0, 0, SCREEN_W, 0);
       band.addColorStop(0, 'rgba(8,4,24,0)');
-      band.addColorStop(90 / SCREEN_W, 'rgba(8,4,24,0.6)');
-      band.addColorStop(1 - 90 / SCREEN_W, 'rgba(8,4,24,0.6)');
+      band.addColorStop(90 / SCREEN_W, 'rgba(8,4,24,0.74)');
+      band.addColorStop(1 - 90 / SCREEN_W, 'rgba(8,4,24,0.74)');
       band.addColorStop(1, 'rgba(8,4,24,0)');
       ctx.fillStyle = band;
       ctx.fillRect(0, 150 - h / 2, SCREEN_W, h);
@@ -1008,7 +1009,7 @@ class StaffRollScene {
       const y = top + l.y;
       if (y < -30 || y > SCREEN_H + 30) continue;
       // 画面の上下のふちでは、うすくする
-      ctx.globalAlpha = Math.max(0, Math.min(1, Math.min(y, SCREEN_H - y) / 70));
+      ctx.globalAlpha = Math.max(0, Math.min(1, y / 70, (SCREEN_H - 34 - y) / 60)); // 下の案内の行には重ねない
       if (l.kind === 'role') {
         ctx.font = `700 15px ${FONT_JP}`;
         strokeText(ctx, l.text, SCREEN_W / 2, y, '#ffd890', 'rgba(20,10,40,0.9)', 3);
@@ -1029,10 +1030,10 @@ class StaffRollScene {
       ctx.globalAlpha = 1;
     }
     ctx.font = `12px ${FONT_JP}`;
-    ctx.fillStyle = 'rgba(220,210,255,0.7)';
+    const hint = (text, y) => strokeText(ctx, text, SCREEN_W / 2, y, 'rgba(230,220,255,0.95)', 'rgba(10,0,30,0.9)', 3); // ふちを付ける（エンディングの案内と同じ）
     if (this.done) {
-      if (this.stopped > 60 && Math.floor(this.frame / 30) % 2 === 0) ctx.fillText(Input.isTouch ? 'タップでつづける' : 'Z でつづける', SCREEN_W / 2, 446);
-    } else ctx.fillText(Input.isTouch ? '押しているあいだ早送り' : 'Z：早送り　X：とばす', SCREEN_W / 2, 466);
+      if (this.stopped > 60 && Math.floor(this.frame / 30) % 2 === 0) hint(Input.isTouch ? 'タップでつづける' : 'Z でつづける', 446);
+    } else hint(Input.isTouch ? '押しているあいだ早送り' : 'Z：早送り　X：とばす', 466);
   }
 }
 
