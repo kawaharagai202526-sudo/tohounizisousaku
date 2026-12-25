@@ -31,10 +31,9 @@ const MAX_CONTINUES = 3;                               // コンティニュー�
 //  本編（1〜6面）を、すべての難易度で遊べる。道中は中ボス以外の時間を 1/3 にし、会話はすべて飛ばし、
 //  ボス戦は下の攻撃を省く。ハイスコアは残さない（ふつうのプレイと比べられないため。Claude の判断）
 // ------------------------------------------------------------
-// 道中：台本の時間を play フレーム遊んで、skip フレームぶんは敵や弾を出さずに飛ばす（くり返す）。中ボスがいるあいだは飛ばさず、数えもしない。
-// 飛ばす区間では「敵がいなくなるまで待つ」ところが長引くので（敵は止まっている）、skip は 2 倍（480）より長くして、
-// 実際の道中の長さがふつうの 1/3 くらいになるように測って決めた（Normal・Lunatic で 31〜38%。テストで確かめている）
-const CHOKOTTO_ROAD = { play: 240, skip: 660, maxPerFrame: 4000 };
+// 道中：面の台本（js/stage1.js〜stage6.js の script）が g.roadShow = true にしてから false にするまでの波だけを遊び、ほかは敵や弾を出さずに飛ばす（2.27.0）。
+// 中ボスがいるあいだは飛ばさない。印を置く波は、道中の長さがふつうの 1/3 くらいになるように選んである（長さと敵の数は、テストで確かめている）
+const CHOKOTTO_SKIP_MAX = 4000; // 飛ばすとき、1フレームのうちに進める台本の長さの上限
 // ボス戦で省く攻撃（ユーザーの指定。Normal を基準に数える：{ non: n } は Normal で n 回目の通常弾幕、{ spell: '名前' } はスペルカード）。
 // Hard・Lunatic だけの攻撃は省かない。エキストラは省かない（指定がないため）
 const CHOKOTTO_CUT = {
@@ -56,43 +55,37 @@ function chokottoCut(id, phases) {
   }
   return out;
 }
-// 道中の台本（ジェネレータ）を、ちょこっとプレイの長さで進める
+// 道中の台本（ジェネレータ）を、ちょこっとプレイの長さで進める。
+// 台本が g.tasks に足す小さな台本（ザコの大群・降ってくる瓦など）も、sub に分けて同じ時間で進める。2.26.x まではそのままだったので、
+// 飛ばしているあいだに始まった大群が飛ばされず、次の遊ぶところにまとめて出ていた（4面では本編の 6 倍の敵。2.27.0 で直した）
 function* chokottoRoad(g, gen) {
-  const { play, skip, maxPerFrame } = CHOKOTTO_ROAD, cycle = play + skip;
-  let t = 0, pending = 0; // t：数えた台本の時間。pending：いまの待ちの残り
-  const step = () => {
-    const r = gen.next();
-    if (r.done) return false;
-    pending = typeof r.value === 'number' ? Math.max(1, r.value) : 1;
+  const sub = new TaskRunner();
+  // run のあいだに台本が足した小さな台本を、sub に入れる
+  const inRoad = run => { const main = g.tasks; g.tasks = sub; try { return run(); } finally { g.tasks = main; } };
+  let pending = 0; // いまの待ちの残り
+  // 台本を1フレーム進める。終わったら false
+  const tick = () => {
+    if (pending <= 0) {
+      const r = inRoad(() => gen.next());
+      if (r.done) return false;
+      pending = typeof r.value === 'number' ? Math.max(1, r.value) : 1;
+    }
+    pending--;
+    inRoad(() => sub.update());
     return true;
   };
-  for (;;) {
-    // 中ボス（と会話）のあいだは、ふつうに進める
-    if (g.boss || g.dialogue) {
-      if (pending <= 0 && !step()) return;
-      yield; pending--;
-      continue;
-    }
-    if (t % cycle < play) {
-      if (pending <= 0 && !step()) return;
-      const w = Math.min(pending, play - (t % cycle));
-      yield w; t += w; pending -= w;
-      continue;
-    }
-    // 飛ばす区間：敵・弾・レーザーを出さずに（g.roadSkip）、台本だけを1フレームのうちに進める
-    let n = 0;
-    while (t % cycle >= play && !g.boss && n < maxPerFrame) {
-      if (pending <= 0) {
+  const playing = () => g.roadShow || g.boss || g.dialogue || g.enemies.some(e => e.midboss); // 1面の Easy/Normal の中ボスはザコのしくみ
+  g.roadShow = false;
+  try {
+    for (;;) {
+      if (!playing()) {
+        // 飛ばす：敵・弾・レーザーを出さずに（g.roadSkip）、台本だけを1フレームのうちに進める
         g.roadSkip = true;
-        const ok = step();
-        g.roadSkip = false;
-        if (!ok) return;
-      }
-      const w = Math.min(pending, cycle - (t % cycle));
-      t += w; pending -= w; n += w;
+        try { for (let n = 0; n < CHOKOTTO_SKIP_MAX && !playing(); n++) if (!tick()) return; } finally { g.roadSkip = false; }
+      } else if (!tick()) return;
+      yield;
     }
-    yield;
-  }
+  } finally { g.tasks.tasks.push(...sub.tasks); } // 道中が終わっても、残った小さな台本は最後まで動かす
 }
 
 // ボスの体力の倍率（2.12.0 でユーザーの指定「全体の体力を１０％減らす（特にスペカ中）」。通常攻撃は 10%、スペルカードは 20% 減らした）
@@ -192,6 +185,7 @@ class GameScene {
     this.practiceEnd = null;                   // スペルカード練習が終わったときの項目
     this.chokotto = !!opts.chokotto;           // ちょこっとプレイ（2.22.0）
     this.roadSkip = false;                     // ちょこっとプレイで道中を飛ばしているところ（敵・弾を出さない）
+    this.roadShow = false;                     // ちょこっとプレイでも遊ぶ波（面の台本が印を付ける。ほかのモードでは見ない）
     this.extra = !!opts.extra;                // エキストラステージ
     this.stages = this.extra ? EXTRA_STAGES : STAGES;
     this.extraUnlockedNow = false;            // このプレイでエキストラステージが遊べるようになったか

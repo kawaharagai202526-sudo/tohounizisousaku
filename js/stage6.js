@@ -488,10 +488,12 @@ STAGES.push({
     yield 160;
     g.tasks.add(paperRain(300, dv(30, 42, 56, 70)));
     yield 60;
+    g.roadShow = true; // ちょこっとプレイでも遊ぶ波（false まで）
     [80, 192, 304].forEach(x => sniperFairy(x, 100));
     yield 160;
     [100, 284].forEach(x => handEnemy(x, { stopY: 120 }));
     yield 160;
+    g.roadShow = false;
     yield* waitClear(300);
 
     // 中ボス：家鳴 鳴音（名前は出さない。会話のあと戦い、奥へ逃げる）

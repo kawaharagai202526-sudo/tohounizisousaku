@@ -131,7 +131,8 @@ function handEnemy(x, o = {}) {
 }
 
 function* waitClear(timeout = 1200) {
-  yield* waitUntil(() => G.enemies.length === 0, timeout);
+  // ちょこっとプレイで飛ばしているあいだは敵が動かないので、待たない（中ボスは待つ）
+  yield* waitUntil(() => (G.roadSkip ? !G.enemies.some(e => e.midboss) : G.enemies.length === 0), timeout);
 }
 
 // ============================================================
@@ -384,8 +385,10 @@ STAGES.push({
     yield 50;
     yield* sideSweep(1, 8, { noShot: true });
     yield 60;
+    g.roadShow = true; // ちょこっとプレイでも遊ぶ波（false まで）
     [70, 314, 150, 234].forEach((x, i) => ringFairy(x, { stopY: 90 + i * 12 }));
     yield 280;
+    g.roadShow = false;
     g.tasks.add(kedamaRain(300, dv(8, 12, 16, 20)));
     yield 120;
     g.tasks.add(tileShower(240, dv(8, 12, 18, 28)));
@@ -408,7 +411,7 @@ STAGES.push({
     } else {
       // Easy/Normal：ザコと同じしくみ（渦の攻撃を15秒撃って帰る）
       spawnEnemy({
-        x: FIELD_W / 2, y: -40, kind: 'midboss1', color: 'green', hp: 450, r: 22, score: 30000,
+        x: FIELD_W / 2, y: -40, kind: 'midboss1', midboss: true, color: 'green', hp: 450, r: 22, score: 30000,
         drops: { power: 6, point: 6, bomb: 1 },
         script: function* (e) {
           yield* e.moveTo(FIELD_W / 2, 120, 60);
@@ -422,6 +425,7 @@ STAGES.push({
     g.tasks.add(tileShower(360, dv(10, 16, 26, 40), ['blue', 'purple', 'white'], true));
     g.tasks.add(kedamaRain(360, dv(8, 10, 14, 18)));
     yield 200;
+    g.roadShow = true; // ちょこっとプレイでも遊ぶ波（false まで）
     for (let i = 0; i < 4; i++) {
       const side = i % 2 ? 1 : -1;
       spawnEnemy({
@@ -439,6 +443,7 @@ STAGES.push({
       yield 60;
     }
     yield 200;
+    g.roadShow = false;
     [96, 288].forEach(x => ringFairy(x, { color: 'blue', bcolor: 'blue', type: 'small', times: 4, n: dv(8, 12, 18, 24) }));
     yield 60;
     [192].forEach(x => ringFairy(x, { stopY: 70, times: 4 }));

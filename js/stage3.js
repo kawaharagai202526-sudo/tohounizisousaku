@@ -366,8 +366,10 @@ STAGES.push({
     g.tasks.add(tileShower(360, dv(24, 36, 54, 74), ['blue', 'purple', 'white'], true));
     yield* zigzag(14, 'yellow', 'orange', 'rice');
     yield* waitClear(300);
+    g.roadShow = true; // ちょこっとプレイでも遊ぶ波（false まで）
     yield* seatSwap(8);
     yield* waitClear(200);
+    g.roadShow = false;
 
     // 中ボス：？？？（正体を隠した滑沢。会話のあと、逃げていく）
     const mid = g.spawnStageBoss('namesawaMask', { x: FIELD_W / 2, y: -50 });
@@ -379,11 +381,13 @@ STAGES.push({
     yield* g.bossDown(mid, true);
     yield 60;
 
+    g.roadShow = true; // ちょこっとプレイでも遊ぶ波（false まで）
     [70, 314].forEach(x => laserFairy(x, 110));
     g.tasks.add(sideSweep(-1, 8, { color: 'purple', bcolor: 'purple', type: 'rice', y: 40 }));
     yield 100;
     g.tasks.add(sideSweep(1, 8, { color: 'purple', bcolor: 'purple', type: 'rice', y: 40 }));
     yield 200;
+    g.roadShow = false;
     for (const side of [-1, 1]) {
       spawnEnemy({
         x: FIELD_W / 2 + side * 100, y: -20, kind: 'bigfairy', color: 'yellow', hp: 320, r: 18, score: 20000, drops: { power: 4, point: 5 },
@@ -404,6 +408,7 @@ STAGES.push({
     yield 240;
     [80, 192, 304].forEach(x => laserFairy(x, 80));
     yield 60;
+    g.roadShow = true; // ちょこっとプレイでも遊ぶ波（false まで）
     [130, 254].forEach(x => handEnemy(x, { stopY: 140 }));
     yield 60;
     [120, 264].forEach(x => ringFairy(x, { color: 'blue', bcolor: 'yellow', type: 'rice', stopY: 120, times: 4, n: dv(10, 14, 20, 26) }));

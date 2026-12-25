@@ -398,8 +398,10 @@ STAGES.push({
     [100, 284].forEach(x => handEnemy(x, { stopY: 120 }));
     yield 200;
     yield* waitClear(300);
+    g.roadShow = true; // ちょこっとプレイでも遊ぶ波（false まで）
     yield* yanariMarch();
     yield* waitClear(200);
+    g.roadShow = false;
 
     // 中ボス：家鳴 鳴音（名前は出さない。少し戦って奥へ逃げる）
     const mid = g.spawnStageBoss('yanariMid', { x: FIELD_W / 2, y: -50 });
@@ -421,6 +423,7 @@ STAGES.push({
     g.tasks.add(tileShower(480, dv(24, 36, 50, 68), ['purple', 'blue', 'white'], true));
     for (let i = 0; i < 6; i++) { wallPillar(i % 2 ? 1 : -1); yield 45; }
     yield* waitClear(500);
+    g.roadShow = true; // ちょこっとプレイでも遊ぶ波（false まで）
     for (let w = 0; w < 3; w++) {
       g.tasks.add(swarmStream(-1, 12, { y: 30 + w * 30, color: w % 2 ? 'red' : 'purple' }));
       g.tasks.add(swarmStream(1, 12, { y: 30 + w * 30, color: w % 2 ? 'red' : 'purple' }));
@@ -432,6 +435,7 @@ STAGES.push({
     yield 160;
     fairyLine(7, 50);
     yield 200;
+    g.roadShow = false;
     fallingBeam(rand(260, 380), true);
     yield* waitClear(900);
     yield 120;

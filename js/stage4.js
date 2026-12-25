@@ -586,8 +586,10 @@ STAGES.push({
     fairyLine(7, 60);
     yield 320;
     yield* waitClear(300);
+    g.roadShow = true; // ちょこっとプレイでも遊ぶ波（false まで）
     yield* fusumaGates(5);
     yield* waitClear(200);
+    g.roadShow = false;
 
     // 中ボス：？？？（赤いパーカーの子。名前は出さない）
     const mid = g.spawnStageBoss('midboss4', { x: FIELD_W / 2, y: -50 });
@@ -610,6 +612,7 @@ STAGES.push({
     yield 160;
     g.tasks.add(paperStream(1, dv(12, 16, 20, 24), 230));
     yield 280;
+    g.roadShow = true; // ちょこっとプレイでも遊ぶ波（false まで）
     for (let w = 0; w < 3; w++) {
       g.tasks.add(swarmStream(-1, 12, { y: 30 + w * 30, color: w % 2 ? 'red' : 'blue' }));
       g.tasks.add(swarmStream(1, 12, { y: 30 + w * 30, color: w % 2 ? 'red' : 'blue' }));

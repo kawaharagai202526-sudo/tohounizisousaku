@@ -400,12 +400,14 @@ STAGES.push({
     yield 160;
     fairyV(7);
     yield 140;
+    g.roadShow = true; // ちょこっとプレイでも遊ぶ波（false まで）
     g.tasks.add(stickyWave(-1, 6));
     yield 120;
     g.tasks.add(stickyWave(1, 6));
     yield 120;
     [110, 274].forEach(x => handEnemy(x));
     yield 120;
+    g.roadShow = false;
     // 天井から虫が落ちてくる
     g.tasks.add(tileShower(300, dv(16, 26, 40, 56), ['green', 'yellow', 'orange'], false, 'dot'));
     g.tasks.add(bugSwarm(300, dv(10, 14, 18, 22)));
@@ -446,6 +448,7 @@ STAGES.push({
     g.tasks.add(tileShower(420, dv(14, 22, 32, 44), ['green', 'yellow'], false, 'dot'));
     yield 60;
     yield* zigzag(14, 'green', 'green', 'rice');
+    g.roadShow = true; // ちょこっとプレイでも遊ぶ波（false まで）
     [70, 192, 314].forEach((x, i) => handEnemy(x, { stopY: 80 + i * 15 }));
     yield 60;
     fairyV(7, 'purple');

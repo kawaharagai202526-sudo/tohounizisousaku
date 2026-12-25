@@ -224,9 +224,12 @@ class Laser {
     ctx.translate(this.x, this.y);
     ctx.rotate(this.angle);
     if (this.frame < this.warn) {
-      ctx.globalAlpha = 0.35 + 0.25 * Math.sin(this.frame * 0.5);
+      const sweep = this.angVelWarn ? 0 : this.angVel * this.dur; // 予告のあいだは止まっていて、光ってから回る角度
+      if (sweep) this.drawSweep(ctx, rim, sweep);
+      ctx.globalAlpha = (sweep ? 0.6 : 0.35) + 0.25 * Math.sin(this.frame * 0.5);
       ctx.fillStyle = rim;
-      ctx.fillRect(0, -0.8, this.length, 1.6);
+      if (sweep) ctx.fillRect(0, -1.3, this.length, 2.6);
+      else ctx.fillRect(0, -0.8, this.length, 1.6);
     } else {
       ctx.globalCompositeOperation = 'lighter';
       const g = ctx.createLinearGradient(0, -w / 2, 0, w / 2);
@@ -241,6 +244,24 @@ class Laser {
       ctx.beginPath(); ctx.arc(0, 0, w * 0.7, 0, TAU); ctx.fill();
     }
     ctx.restore();
+  }
+  // 回るレーザーの予告（2.27.0）：これから通るところを薄い扇で、回る向きを矢じりで見せる（当たり判定はない）
+  drawSweep(ctx, rim, sweep) {
+    const k = Math.min(1, this.frame / 10), dir = Math.sign(sweep);
+    ctx.globalAlpha = k;
+    ctx.fillStyle = hexA(rim, 0.19);
+    ctx.beginPath(); ctx.moveTo(0, 0); ctx.arc(0, 0, this.length, 0, sweep, dir < 0); ctx.closePath(); ctx.fill();
+    ctx.strokeStyle = 'rgba(255,238,205,0.95)'; // 背景と同じ橙や茶にまぎれない、明るい色
+    ctx.lineWidth = 2.6; ctx.lineCap = ctx.lineJoin = 'round';
+    // 矢じりは、線から向こう側へ流れる
+    for (const r of [90, 170, 250]) {
+      const t = ((this.frame / 22) % 1), a = sweep * (0.12 + 0.7 * t);
+      ctx.save();
+      ctx.rotate(a); ctx.translate(r, 0);
+      ctx.globalAlpha = k * Math.sin(Math.PI * t);
+      ctx.beginPath(); ctx.moveTo(-8, -5 * dir); ctx.lineTo(0, 5 * dir); ctx.lineTo(8, -5 * dir); ctx.stroke();
+      ctx.restore();
+    }
   }
 }
 

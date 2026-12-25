@@ -33,6 +33,7 @@ class Enemy {
     this.invincible = 0;
     this.keep = !!o.keep;
     this.noBody = !!o.noBody;
+    this.midboss = !!o.midboss;
     this.onDeath = o.onDeath || null;
     // 弱くて数の多いザコ（体力が QUIET_HP より少ない）が撃つ弾は鳴らさない（2.17.0 でユーザーの指定。o.quiet で決めることもできる）
     this.quiet = o.quiet ?? this.maxHp < QUIET_HP;
@@ -262,7 +263,8 @@ function drawPillar(ctx, t, side) {
 function spawnEnemy(o) {
   const e = new Enemy(o);
   // ちょこっとプレイで飛ばしている道中は出さない（台本が使えるように、倒れた敵を返す。2.22.0）
-  if (G.roadSkip) { e.alive = false; return e; }
+  // 中ボス（1面の Easy/Normal はザコのしくみ。midboss: true）だけは出して、そこから遊ぶ
+  if (G.roadSkip && !o.midboss) { e.alive = false; return e; }
   G.enemies.push(e);
   return e;
 }

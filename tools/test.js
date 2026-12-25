@@ -1046,22 +1046,23 @@ test('2.22.0：ちょこっとプレイ（道中 1/3・会話なし・ボスの�
       const names = d => b.phases.filter(ph => d >= (ph.minDiff || 0) && !cut.has(ph)).map(ph => ph.type === 'non' ? '通常' : ph.name.replace(/^.*「|」$/g, '')).join('/');
       out.left[b.id] = { n: names(1), l: names(3), cut: cut.size };
     }
-    // 道中の長さ：中ボスと会話のあいだを除いた道中のフレーム数を、ふつうとちょこっとプレイでくらべる（1面・3面・5面。Normal・無敵）
+    // 道中の長さ：中ボスと会話のあいだを除いた道中のフレーム数を、ふつうとちょこっとプレイでくらべる（全部の面。Normal・無敵・撃たない）。
+    // 2.27.0：画面の敵のいちばん多いとき（enemies）も、本編より多くならない（少しの差は見のがす。2.26.x の4面は 2 倍をこえていた）。1面の中ボス（Normal はザコのしくみ）も出る
     const roadFrames = (stage, chokotto) => {
       Game.setScene(new GameScene({ difficulty: 1, character: 'reimu', stage, chokotto, practice: !chokotto, seed: 5 }));
       G.cheat = true;
-      let road = 0, all = 0, dlg = 0, spawned = 0;
-      const se = spawnEnemy;
+      let road = 0, all = 0, dlg = 0, enemies = 0, mid = 0;
       for (; all < 60000 && G.inRoad !== false; all++) {
-        const before = G.enemies.length;
         Game.update();
         if (G.dialogue) { dlg++; G.dialogue.i = G.dialogue.lines.length; G.dialogue.done = true; }
-        if (G.inRoad && !G.boss && !G.dialogue) road++;
+        const m = G.boss || G.enemies.some(e => e.midboss);
+        if (G.inRoad && m) mid++;
+        if (G.inRoad && !m && !G.dialogue) { road++; enemies = Math.max(enemies, G.enemies.length); }
       }
-      return { road, all, dlg, inRoad: G.inRoad, chokotto: G.chokotto, scene: Game.scene.constructor.name };
+      return { road, all, dlg, enemies, mid, inRoad: G.inRoad, chokotto: G.chokotto, scene: Game.scene.constructor.name };
     };
     out.road = {};
-    for (const st of [0, 2, 4]) out.road[st + 1] = { normal: roadFrames(st, false), chokotto: roadFrames(st, true) };
+    for (let st = 0; st < 6; st++) out.road[st + 1] = { normal: roadFrames(st, false), chokotto: roadFrames(st, true) };
     // 会話を飛ばす：台詞は出さず、曲などの演出だけ起こす
     Game.setScene(new GameScene({ difficulty: 1, character: 'reimu', stage: 3, chokotto: true, seed: 5 }));
     const it = G.talk([['reimu', 'normal', 'てすと'], { bgm: 'boss4' }, ['toganoo', 'normal', 'てすと']]);
@@ -1088,6 +1089,9 @@ test('2.22.0：ちょこっとプレイ（道中 1/3・会話なし・ボスの�
     const k = v.chokotto.road / v.normal.road;
     assert(v.normal.inRoad === false && v.chokotto.inRoad === false && v.chokotto.chokotto, `${st}面の道中が終わらない: ${JSON.stringify(v)}`);
     assert(k > 0.25 && k < 0.42 && v.chokotto.dlg === 0, `${st}面の道中の長さ: ふつう ${v.normal.road}・ちょこっと ${v.chokotto.road}（${(k * 100).toFixed(0)}%。予定 1/3）・会話 ${v.chokotto.dlg}`);
+    assert(v.chokotto.enemies <= v.normal.enemies * 1.2, `${st}面：画面の敵が本編より多い: ふつう ${v.normal.enemies}・ちょこっと ${v.chokotto.enemies}`);
+    assert(v.chokotto.mid > 300, `${st}面：ちょこっとプレイに中ボスが出ない: ${JSON.stringify(v.chokotto)}`);
+    if (process.env.ROAD) console.log(`    ${st}面 ${(k * 100).toFixed(0)}%　敵 ${v.normal.enemies}→${v.chokotto.enemies}　中ボス ${v.normal.mid}→${v.chokotto.mid}`);
   }
   assert(r.talk.done && !r.talk.dialogue && r.talk.bgm === 'boss4' && r.talk.bgmTitle && r.talk.bgmTitle.includes('（エレクトリカルヘルステージ・ラストリモート）'), `会話を飛ばす: ${JSON.stringify(r.talk)}`);
   assert(r.hi === false, 'ちょこっとプレイでハイスコアが残る');
