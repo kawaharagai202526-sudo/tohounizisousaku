@@ -478,7 +478,7 @@ const GAME_INFO = {
 };
 
 // ゲームの版（package.json の version と同じにする。テストで確かめている）
-const GAME_VERSION = '2.26.0';
+const GAME_VERSION = '2.27.0';
 
 // 難易度 0:Easy 1:Normal 2:Hard 3:Lunatic 4:Extra（エキストラステージだけの難易度。難易度選択には出ない）
 let DIFF = 1;
@@ -3425,14 +3425,14 @@ function drawPortrait(ctx, id, x, y, scale, face = 'normal', t = 0, flip = false
 // ------------------------------------------------------------
 const BG_VEIL = {
   // tint（2.26.0）：1・2・3・5面は色をうすくすると、どれも同じ灰色に見えていたので、面ごとの色みを暗いまま少しだけ足す
-  // （明るさは変えない重ね方。色の濃さは、テストの上限 0.34 の手前の 0.31 に合わせてある。弾の色より、ずっとうすい）
-  VillageRoofBG: { desat: 0.45, dark: 0.3, tint: '92,99,114', tintA: 0.7 },    // 1面：夜明け前の青
+  // （明るさは変えない重ね方。色の濃さは、面の中のいちばん濃いところでも 0.3 くらいまでに合わせてある。弾の色より、ずっとうすい。2.27.0 で弱めた）
+  VillageRoofBG: { desat: 0.45, dark: 0.3, tint: '92,99,114', tintA: 0.6 },    // 1面：夜明け前の青
   BugHouseBG: { desat: 0.5, dark: 0.5, tint: '88,113,86', tintA: 0.7 },        // 2面：苔むした緑
-  BackstreetBG: { desat: 0.45, dark: 0.42, tint: '134,114,103', tintA: 0.7 },    // 3面：夕暮れの茜
+  BackstreetBG: { desat: 0.45, dark: 0.42, tint: '134,114,103', tintA: 0.6 },    // 3面：夕暮れの茜
   // 4面・6面・エキストラは、2.22.0 でユーザーの指定「４，６，EXの背景に色彩を加えるか、前回のものにする」で、色をうすくするのをやめて
   // もとの色に戻し（暗くするのは残す）、暗さも少し弱めた（2.21.0 は 4面 0.5/0.6・6面 0.6/0.3・エキストラ 0.62/0.32・方位盤 0.55/0.12）
   RoomsBG: { desat: 0, dark: 0.5 },            // 4面
-  CollapseBG: { desat: 0.45, dark: 0.4, tint: '119,93,104', tintA: 0.7 },       // 5面：家鳴の赤紫
+  CollapseBG: { desat: 0.45, dark: 0.4, tint: '119,93,104', tintA: 0.48 },       // 5面：家鳴の赤紫
   RubbleSkyBG: { desat: 0, dark: 0.24 },       // 6面
   DuskRubbleBG: { desat: 0, dark: 0.3 },       // エキストラ（西日の人里と瓦礫）
   CompassRealm: { desat: 0, dark: 0.1 },       // エキストラ（方位盤の異界）
@@ -5551,9 +5551,12 @@ class Laser {
     ctx.translate(this.x, this.y);
     ctx.rotate(this.angle);
     if (this.frame < this.warn) {
-      ctx.globalAlpha = 0.35 + 0.25 * Math.sin(this.frame * 0.5);
+      const sweep = this.angVelWarn ? 0 : this.angVel * this.dur; // 予告のあいだは止まっていて、光ってから回る角度
+      if (sweep) this.drawSweep(ctx, rim, sweep);
+      ctx.globalAlpha = (sweep ? 0.6 : 0.35) + 0.25 * Math.sin(this.frame * 0.5);
       ctx.fillStyle = rim;
-      ctx.fillRect(0, -0.8, this.length, 1.6);
+      if (sweep) ctx.fillRect(0, -1.3, this.length, 2.6);
+      else ctx.fillRect(0, -0.8, this.length, 1.6);
     } else {
       ctx.globalCompositeOperation = 'lighter';
       const g = ctx.createLinearGradient(0, -w / 2, 0, w / 2);
@@ -5568,6 +5571,24 @@ class Laser {
       ctx.beginPath(); ctx.arc(0, 0, w * 0.7, 0, TAU); ctx.fill();
     }
     ctx.restore();
+  }
+  // 回るレーザーの予告（2.27.0）：これから通るところを薄い扇で、回る向きを矢じりで見せる（当たり判定はない）
+  drawSweep(ctx, rim, sweep) {
+    const k = Math.min(1, this.frame / 10), dir = Math.sign(sweep);
+    ctx.globalAlpha = k;
+    ctx.fillStyle = hexA(rim, 0.19);
+    ctx.beginPath(); ctx.moveTo(0, 0); ctx.arc(0, 0, this.length, 0, sweep, dir < 0); ctx.closePath(); ctx.fill();
+    ctx.strokeStyle = 'rgba(255,238,205,0.95)'; // 背景と同じ橙や茶にまぎれない、明るい色
+    ctx.lineWidth = 2.6; ctx.lineCap = ctx.lineJoin = 'round';
+    // 矢じりは、線から向こう側へ流れる
+    for (const r of [90, 170, 250]) {
+      const t = ((this.frame / 22) % 1), a = sweep * (0.12 + 0.7 * t);
+      ctx.save();
+      ctx.rotate(a); ctx.translate(r, 0);
+      ctx.globalAlpha = k * Math.sin(Math.PI * t);
+      ctx.beginPath(); ctx.moveTo(-8, -5 * dir); ctx.lineTo(0, 5 * dir); ctx.lineTo(8, -5 * dir); ctx.stroke();
+      ctx.restore();
+    }
   }
 }
 
@@ -6592,6 +6613,7 @@ class Enemy {
     this.invincible = 0;
     this.keep = !!o.keep;
     this.noBody = !!o.noBody;
+    this.midboss = !!o.midboss;
     this.onDeath = o.onDeath || null;
     // 弱くて数の多いザコ（体力が QUIET_HP より少ない）が撃つ弾は鳴らさない（2.17.0 でユーザーの指定。o.quiet で決めることもできる）
     this.quiet = o.quiet ?? this.maxHp < QUIET_HP;
@@ -6821,7 +6843,8 @@ function drawPillar(ctx, t, side) {
 function spawnEnemy(o) {
   const e = new Enemy(o);
   // ちょこっとプレイで飛ばしている道中は出さない（台本が使えるように、倒れた敵を返す。2.22.0）
-  if (G.roadSkip) { e.alive = false; return e; }
+  // 中ボス（1面の Easy/Normal はザコのしくみ。midboss: true）だけは出して、そこから遊ぶ
+  if (G.roadSkip && !o.midboss) { e.alive = false; return e; }
   G.enemies.push(e);
   return e;
 }
@@ -7536,10 +7559,6 @@ function drawSpellName(ctx, g) {
     const bonus = g.spellFailed ? 'Failed' : padScore(g.spellBonus, 8);
     const hist = `History ${sp.history.got}/${sp.history.tried}`;
     strokeText(ctx, `Bonus ${bonus}   ${hist}`, x, y + 20, g.spellFailed ? '#a0a0b8' : '#ffe8b0', 'rgba(0,0,0,0.9)', 2.5);
-    if (b && b.phase && b.phase.survival && f < 420) { // 耐久スペルの決まり（はじめだけ）
-      ctx.font = `600 12px ${FONT_JP}`;
-      strokeText(ctx, '倒せないスペル。時間まで避けきれば取得', x, y + 38, '#bfe4ff', 'rgba(0,0,0,0.9)', 3);
-    }
   }
   ctx.globalAlpha = 1;
 }
@@ -7646,6 +7665,16 @@ function drawBossTitle(ctx, g) {
   ctx.globalAlpha = 1;
 }
 
+// 一時停止から戻るとき：自機のまわりの輪が縮みきったら動き出す
+function drawResumeRing(ctx, g) {
+  const k = g.resumeWait / RESUME_WAIT, p = g.player;
+  ctx.save();
+  ctx.strokeStyle = `rgba(255,255,255,${0.35 + 0.5 * (1 - k)})`;
+  ctx.lineWidth = 2;
+  ctx.beginPath(); ctx.arc(p.x, p.y, 14 + 46 * k, 0, TAU); ctx.stroke();
+  ctx.restore();
+}
+
 function drawMessages(ctx, g) {
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
@@ -7653,7 +7682,7 @@ function drawMessages(ctx, g) {
     if (g.dialogue && m.frame < m.life - MSG_FADE) return; // 会話のあいだは出さない（終わってから出る）
     const a = m.frame < 10 ? m.frame / 10 : m.frame > m.life - 20 ? (m.life - m.frame) / 20 : 1;
     ctx.globalAlpha = Math.max(0, a);
-    const y = 162 + i * 46;
+    const y = m.y ?? 162 + i * 46;
     ctx.save();
     if (m.pop && m.frame < 12) { // スペルカードを取ったとき：1.35倍で出て、12フレームで縮んで止まる
       const s = lerp(1.35, 1, m.frame / 12);
@@ -7770,6 +7799,7 @@ const PRACTICE_POWER = [100, 250, 400, 400, 400, 400]; // プラクティス開�
 const EXTRA_POWER = 400;                               // エキストラステージ開始時の霊力
 const REVENGE_KINDS = new Set(['fairy', 'foot', 'kedama', 'hand', 'handEye', 'bug', 'bigfairy']);
 const HISCORE_START = 1000000;                         // 記録がないときに出しておくハイスコア
+const RESUME_WAIT = 45;                                // 一時停止から戻るとき、動き出すまでのフレーム数
 const MSG_FADE = 20;                                   // 画面のまん中の文字が消えるまでのフレーム数
 const MAX_CONTINUES = 3;                               // コンティニューできる回数（2.14.0 でユーザーの指定「上限は３回」）
 
@@ -7778,10 +7808,9 @@ const MAX_CONTINUES = 3;                               // コンティニュー�
 //  本編（1〜6面）を、すべての難易度で遊べる。道中は中ボス以外の時間を 1/3 にし、会話はすべて飛ばし、
 //  ボス戦は下の攻撃を省く。ハイスコアは残さない（ふつうのプレイと比べられないため。Claude の判断）
 // ------------------------------------------------------------
-// 道中：台本の時間を play フレーム遊んで、skip フレームぶんは敵や弾を出さずに飛ばす（くり返す）。中ボスがいるあいだは飛ばさず、数えもしない。
-// 飛ばす区間では「敵がいなくなるまで待つ」ところが長引くので（敵は止まっている）、skip は 2 倍（480）より長くして、
-// 実際の道中の長さがふつうの 1/3 くらいになるように測って決めた（Normal・Lunatic で 31〜38%。テストで確かめている）
-const CHOKOTTO_ROAD = { play: 240, skip: 660, maxPerFrame: 4000 };
+// 道中：面の台本（js/stage1.js〜stage6.js の script）が g.roadShow = true にしてから false にするまでの波だけを遊び、ほかは敵や弾を出さずに飛ばす（2.27.0）。
+// 中ボスがいるあいだは飛ばさない。印を置く波は、道中の長さがふつうの 1/3 くらいになるように選んである（長さと敵の数は、テストで確かめている）
+const CHOKOTTO_SKIP_MAX = 4000; // 飛ばすとき、1フレームのうちに進める台本の長さの上限
 // ボス戦で省く攻撃（ユーザーの指定。Normal を基準に数える：{ non: n } は Normal で n 回目の通常弾幕、{ spell: '名前' } はスペルカード）。
 // Hard・Lunatic だけの攻撃は省かない。エキストラは省かない（指定がないため）
 const CHOKOTTO_CUT = {
@@ -7803,43 +7832,35 @@ function chokottoCut(id, phases) {
   }
   return out;
 }
-// 道中の台本（ジェネレータ）を、ちょこっとプレイの長さで進める
+// 道中の台本（ジェネレータ）を、ちょこっとプレイの長さで進める。
+// 台本が g.tasks に足す小さな台本（ザコの大群・降ってくる瓦など）も、sub に分けて同じ時間で進める。2.26.x まではそのままだったので、
+// 飛ばしているあいだに始まった大群が飛ばされず、次の遊ぶところにまとめて出ていた（4面では本編の 6 倍の敵。2.27.0 で直した）
 function* chokottoRoad(g, gen) {
-  const { play, skip, maxPerFrame } = CHOKOTTO_ROAD, cycle = play + skip;
-  let t = 0, pending = 0; // t：数えた台本の時間。pending：いまの待ちの残り
-  const step = () => {
-    const r = gen.next();
-    if (r.done) return false;
-    pending = typeof r.value === 'number' ? Math.max(1, r.value) : 1;
+  const sub = new TaskRunner();
+  // run のあいだに台本が足した小さな台本を、sub に入れる
+  const inRoad = run => { const main = g.tasks; g.tasks = sub; g.roadScript = true; try { return run(); } finally { g.tasks = main; g.roadScript = false; } };
+  let pending = 0; // いまの待ちの残り
+  // 台本を1フレーム進める。終わったら false
+  const tick = () => {
+    if (pending <= 0) {
+      const r = inRoad(() => gen.next());
+      if (r.done) return false;
+      pending = typeof r.value === 'number' ? Math.max(1, r.value) : 1;
+    }
+    pending--;
+    inRoad(() => sub.update());
     return true;
   };
-  for (;;) {
-    // 中ボス（と会話）のあいだは、ふつうに進める
-    if (g.boss || g.dialogue) {
-      if (pending <= 0 && !step()) return;
-      yield; pending--;
-      continue;
+  g.roadShow = false;
+  try {
+    for (;;) {
+      if (!g.roadPlaying()) {
+        // 飛ばす：敵・弾・レーザーを出さずに（g.roadSkip）、台本だけを1フレームのうちに進める
+        for (let n = 0; n < CHOKOTTO_SKIP_MAX && !g.roadPlaying(); n++) if (!tick()) return;
+      } else if (!tick()) return;
+      yield;
     }
-    if (t % cycle < play) {
-      if (pending <= 0 && !step()) return;
-      const w = Math.min(pending, play - (t % cycle));
-      yield w; t += w; pending -= w;
-      continue;
-    }
-    // 飛ばす区間：敵・弾・レーザーを出さずに（g.roadSkip）、台本だけを1フレームのうちに進める
-    let n = 0;
-    while (t % cycle >= play && !g.boss && n < maxPerFrame) {
-      if (pending <= 0) {
-        g.roadSkip = true;
-        const ok = step();
-        g.roadSkip = false;
-        if (!ok) return;
-      }
-      const w = Math.min(pending, cycle - (t % cycle));
-      t += w; pending -= w; n += w;
-    }
-    yield;
-  }
+  } finally { g.tasks.tasks.push(...sub.tasks); } // 道中が終わっても、残った小さな台本は最後まで動かす
 }
 
 // ボスの体力の倍率（2.12.0 でユーザーの指定「全体の体力を１０％減らす（特にスペカ中）」。通常攻撃は 10%、スペルカードは 20% 減らした）
@@ -7938,7 +7959,8 @@ class GameScene {
     this.spellPractice = !!opts.spellPractice; // スペルカード練習（2.25.0。1枚だけ・残機 0・ボムなし。practice も true）
     this.practiceEnd = null;                   // スペルカード練習が終わったときの項目
     this.chokotto = !!opts.chokotto;           // ちょこっとプレイ（2.22.0）
-    this.roadSkip = false;                     // ちょこっとプレイで道中を飛ばしているところ（敵・弾を出さない）
+    this.roadScript = false;                   // ちょこっとプレイで、道中の台本（と台本が足した小さな台本）を進めているあいだ
+    this.roadShow = false;                     // ちょこっとプレイでも遊ぶ波（面の台本が印を付ける。ほかのモードでは見ない）
     this.extra = !!opts.extra;                // エキストラステージ
     this.stages = this.extra ? EXTRA_STAGES : STAGES;
     this.extraUnlockedNow = false;            // このプレイでエキストラステージが遊べるようになったか
@@ -7967,6 +7989,7 @@ class GameScene {
     this.messages = [];
     this.cheat = false;                       // テスト用の無敵
     this.usedKeys = Cheats.anyOn();           // 管理者ページのキーを使ったか
+    this.resumeWait = 0;                      // 一時停止から戻って、動き出すまでの残りフレーム
     this.hiscoreSaved = null;                 // ハイスコアを更新したか（終わったときに決まる）
     this.kanaSeen = new Set();                // 会話で読み仮名を出したキャラクターの名前（読み仮名は登場したときだけ出す）
     // 描画が update より先に呼ばれても大丈夫なように、ここでステージを組み立てる
@@ -7975,6 +7998,12 @@ class GameScene {
 
   // 進んでいないあいだ（一時停止・コンティニュー・スペルカード練習が終わった画面）。画面の揺れも止める
   get halted() { return this.paused || !!this.continueMenu || !!this.practiceEnd; }
+
+  // ちょこっとプレイで道中を飛ばしているところ（敵・弾・レーザーを出さない）。出すか出さないかは、出すそのときの印で決める
+  // （先に決めておくと、印を付けたのと同じコマに出る波の最初の敵が消え、印を外したのと同じコマの敵が残る。2.27.0）
+  get roadSkip() { return this.roadScript && !this.roadPlaying(); }
+  // ちょこっとプレイで飛ばさずに遊ぶところ：印の波（roadShow）・中ボス（1面の Easy/Normal はザコのしくみ）・会話
+  roadPlaying() { return this.roadShow || !!this.boss || !!this.dialogue || this.enemies.some(e => e.midboss); }
 
   // タイトルへ戻るときに選んでおく項目（遊んだ種類）
   get titleItem() { return this.spellPractice ? 'practice' : this.extra ? 'extra' : this.chokotto ? 'chokotto' : this.practice ? 'practice' : 'start'; }
@@ -8144,13 +8173,14 @@ class GameScene {
     return true;
   }
 
-  // ハイスコアを保存する（キーを使ったプレイ・コンティニューしたプレイ・プラクティス・ちょこっとプレイは保存しない）。更新したら true
+  // ハイスコアに残るプレイか（キーを使ったプレイ・コンティニューしたプレイ・プラクティス・ちょこっとプレイは残らない）
+  get countsForRecord() { return !this.practice && !this.chokotto && !this.cheat && !this.usedKeys && this.continues === 0; }
+  // ハイスコアを保存する（残らないプレイでは保存しない）。更新したら true
   // newRecord：画面に出ていたハイスコア（記録がないときは HISCORE_START）をこえたか。「ハイスコア更新！」はこのときだけ出す
   saveHiScore() {
     if (this.hiscoreSaved !== null) return this.hiscoreSaved;
     const prev = Store.get(this.hiKey, 0);
-    const ok = !this.practice && !this.chokotto && !this.cheat && !this.usedKeys && this.continues === 0
-      && this.score > 0 && this.score >= prev;
+    const ok = this.countsForRecord && this.score > 0 && this.score >= prev;
     if (ok) Store.set(this.hiKey, Math.floor(this.score));
     this.hiscoreSaved = ok;
     this.newRecord = ok && this.score > Math.max(prev, HISCORE_START);
@@ -8169,6 +8199,13 @@ class GameScene {
     if (this.continueMenu) { this.updateContinue(); return; }
     if (this.paused) { this.updatePause(); return; }
     if (Input.pressed('pause') || (Input.isTouch && document.hidden)) { this.openPause(); return; }
+    // 一時停止から戻ったすぐは、少しだけ止まったまま待つ（弾の中へいきなり戻らないように）。ボムを押したら、待たずに動き出す
+    if (this.resumeWait > 0) {
+      this.resumeWait--;
+      Input.dropMove(); // 待つあいだになぞったぶんで、自機が飛ばないように
+      if (!Input.pressed('bomb')) return;
+      this.resumeWait = 0;
+    }
 
     this.frame++;
     this.stageFrame++;
@@ -8242,7 +8279,8 @@ class GameScene {
     if (this.cutin && ++this.cutin.frame > 90) this.cutin = null;
     if (this.shake > 0) this.shake--;
     if (this.flash && (this.flash.a -= 0.03) <= 0) this.flash = null;
-    if (this.score > this.hiScore) this.hiScore = this.score;
+    // 記録に残らないプレイ（プラクティス・ちょこっとプレイ・コンティニューのあとなど）では、記録の数を動かさない
+    if (this.countsForRecord && this.score > this.hiScore) this.hiScore = this.score;
   }
 
   // 撃てるか（ボムも）。会話のあいだと、演出のために止めているあいだ（holdFire。エキストラで金神の弾が栂尾を撃ち落とすところ）は撃てない
@@ -8497,6 +8535,9 @@ class GameScene {
   }
   closePause() {
     this.paused = false;
+    this.resumeWait = this.dialogue ? 0 : RESUME_WAIT;
+    // 動き出すまでは絵が止まっているので、画面の揺れもやめる（止まった絵だけがゆれないように）
+    if (this.resumeWait) { this.shake = 0; if (this.bg && this.bg.rumble) this.bg.rumble = 0; }
     Input.dropMove(); // 止まっているあいだになぞったぶんで、自機が飛ばないように
     Sound.duck = 1;
     Sound.applyVolume();
@@ -8508,9 +8549,12 @@ class GameScene {
     return [
       { id: 'resume', label: 'ゲームを再開' }, { id: 'retry', label: '最初からやり直す' },
       ...(this.spellPractice ? [{ id: 'cards', label: 'カードを選びなおす' }] : []),
+      ...(this.canPickStage ? [{ id: 'stage', label: '面を選びなおす' }] : []),
       { id: 'title', label: 'タイトルに戻る' },
     ];
   }
+  // 面を選びなおせるか（本編の面のプラクティス。リザルトと同じ）
+  get canPickStage() { return this.practice && !this.extra && !this.spellPractice && !this.opts.bossTest; }
   updatePause() {
     this.pauseFrame++;
     const items = this.pauseItems, n = items.length;
@@ -8539,11 +8583,12 @@ class GameScene {
     this.pauseSel = id ? 1 : Math.max(0, this.pauseItems.findIndex(it => it.id === back));
     this.pauseFrame = 0;
   }
-  // このプレイをやめて移る。'retry'：同じ条件で最初から／'cards'：スペルカード練習の一覧へ／'title'：タイトルへ
+  // このプレイをやめて移る。'retry'：同じ条件で最初から／'cards'：スペルカード練習の一覧へ／'stage'：面の一覧へ／'title'：タイトルへ
   leaveTo(id) {
     this.saveHiScore(); // やり直すときも、そこまでのハイスコアは残す
     if (id === 'retry') Game.setScene(new GameScene({ ...this.opts, seed: undefined }));
     else if (id === 'cards') Game.setScene(new SpellSelectScene(this.opts.menuDiff ?? this.opts.difficulty, this.charId, this.opts.bossTest));
+    else if (id === 'stage') Game.setScene(new StageSelectScene(this.opts.difficulty, this.charId));
     else Game.setScene(new TitleScene(this.titleItem));
   }
 
@@ -8609,6 +8654,8 @@ class GameScene {
       Sound.se('spell');
       this.cutin = { id: boss.id, frame: 0 };
       Fx.spellStart(boss.x, boss.y, boss.circleColor);
+      // 耐久スペルの決まりは、はじめに画面のまん中へ大きく出す（前は右上の小さい字で、ボスと弾に重なっていた）
+      if (ph.survival) Object.assign(this.msg('耐久スペル', '#bfe4ff', ['このボスは倒せない', '時間まで避けきれば取得'], 170), { y: 214 });
       this.spellBgKind = boss.def.spellBg || null;
     } else {
       this.spell = null;
@@ -8670,7 +8717,9 @@ class GameScene {
     this.spellBgKind = null;
     if (!last) {
       yield* boss.moveTo(clamp(boss.x, 96, FIELD_W - 96), 100, 40);
-      yield 20;
+      // スペルを取ってすぐ次もスペルのときは、「Get Spell Card Bonus!!」がカットインに消されないように、少し長く待つ
+      const next = this.bossPhases && this.bossPhases[index + 1];
+      yield spell && this.spellResult.got && next && next.type === 'spell' ? 60 : 20;
     }
   }
 
@@ -8765,6 +8814,7 @@ class GameScene {
     drawStageTitle(ctx, this);
     drawBossTitle(ctx, this);
     drawMessages(ctx, this);
+    if (this.resumeWait > 0) drawResumeRing(ctx, this);
     if (this.flash) {
       ctx.fillStyle = `rgba(${this.flash.color},${Math.max(0, this.flash.a)})`;
       ctx.fillRect(-8, -8, FIELD_W + 16, FIELD_H + 16); // 画面が揺れているときも、端に黒いすき間を出さない
@@ -9239,6 +9289,7 @@ const STAFF_ROLL = {
 
 // エンディング（Claude が書いた仮のもの。6面をクリアするとここに来る）
 //   guest：右側に出るほかのキャラクター（from ページ目から出る）
+//   noSelf：自機の立ち絵を出さないページ（0から数える）
 const ENDINGS = {
   reimu: {
     title: '座敷わらしの新しい住処',
@@ -9254,6 +9305,7 @@ const ENDINGS = {
   marisa: {
     title: '霧雨の家の天井裏',
     guest: { id: 'zashiki', from: 1, happyFrom: 3 },
+    noSelf: [2, 3],
     pages: [
       '屋敷が崩れたあと、借りられていた部屋は、それぞれの家へと戻っていった。',
       '魔理沙「借りたもんは返す。……今回だけは特別だぜ」\n座敷「ほんとに、返してくれるの？」',
@@ -9399,7 +9451,8 @@ function handEnemy(x, o = {}) {
 }
 
 function* waitClear(timeout = 1200) {
-  yield* waitUntil(() => G.enemies.length === 0, timeout);
+  // ちょこっとプレイで飛ばしているあいだは敵が動かないので、待たない（中ボスは待つ）
+  yield* waitUntil(() => (G.roadSkip ? !G.enemies.some(e => e.midboss) : G.enemies.length === 0), timeout);
 }
 
 // ============================================================
@@ -9652,8 +9705,10 @@ STAGES.push({
     yield 50;
     yield* sideSweep(1, 8, { noShot: true });
     yield 60;
+    g.roadShow = true; // ちょこっとプレイでも遊ぶ波（false まで）
     [70, 314, 150, 234].forEach((x, i) => ringFairy(x, { stopY: 90 + i * 12 }));
     yield 280;
+    g.roadShow = false;
     g.tasks.add(kedamaRain(300, dv(8, 12, 16, 20)));
     yield 120;
     g.tasks.add(tileShower(240, dv(8, 12, 18, 28)));
@@ -9676,7 +9731,7 @@ STAGES.push({
     } else {
       // Easy/Normal：ザコと同じしくみ（渦の攻撃を15秒撃って帰る）
       spawnEnemy({
-        x: FIELD_W / 2, y: -40, kind: 'midboss1', color: 'green', hp: 450, r: 22, score: 30000,
+        x: FIELD_W / 2, y: -40, kind: 'midboss1', midboss: true, color: 'green', hp: 450, r: 22, score: 30000,
         drops: { power: 6, point: 6, bomb: 1 },
         script: function* (e) {
           yield* e.moveTo(FIELD_W / 2, 120, 60);
@@ -9690,6 +9745,7 @@ STAGES.push({
     g.tasks.add(tileShower(360, dv(10, 16, 26, 40), ['blue', 'purple', 'white'], true));
     g.tasks.add(kedamaRain(360, dv(8, 10, 14, 18)));
     yield 200;
+    g.roadShow = true; // ちょこっとプレイでも遊ぶ波（false まで）
     for (let i = 0; i < 4; i++) {
       const side = i % 2 ? 1 : -1;
       spawnEnemy({
@@ -9707,6 +9763,7 @@ STAGES.push({
       yield 60;
     }
     yield 200;
+    g.roadShow = false;
     [96, 288].forEach(x => ringFairy(x, { color: 'blue', bcolor: 'blue', type: 'small', times: 4, n: dv(8, 12, 18, 24) }));
     yield 60;
     [192].forEach(x => ringFairy(x, { stopY: 70, times: 4 }));
@@ -10128,12 +10185,14 @@ STAGES.push({
     yield 160;
     fairyV(7);
     yield 140;
+    g.roadShow = true; // ちょこっとプレイでも遊ぶ波（false まで）
     g.tasks.add(stickyWave(-1, 6));
     yield 120;
     g.tasks.add(stickyWave(1, 6));
     yield 120;
     [110, 274].forEach(x => handEnemy(x));
     yield 120;
+    g.roadShow = false;
     // 天井から虫が落ちてくる
     g.tasks.add(tileShower(300, dv(16, 26, 40, 56), ['green', 'yellow', 'orange'], false, 'dot'));
     g.tasks.add(bugSwarm(300, dv(10, 14, 18, 22)));
@@ -10174,6 +10233,7 @@ STAGES.push({
     g.tasks.add(tileShower(420, dv(14, 22, 32, 44), ['green', 'yellow'], false, 'dot'));
     yield 60;
     yield* zigzag(14, 'green', 'green', 'rice');
+    g.roadShow = true; // ちょこっとプレイでも遊ぶ波（false まで）
     [70, 192, 314].forEach((x, i) => handEnemy(x, { stopY: 80 + i * 15 }));
     yield 60;
     fairyV(7, 'purple');
@@ -10563,8 +10623,10 @@ STAGES.push({
     g.tasks.add(tileShower(360, dv(24, 36, 54, 74), ['blue', 'purple', 'white'], true));
     yield* zigzag(14, 'yellow', 'orange', 'rice');
     yield* waitClear(300);
-    yield* seatSwap(8);
+    g.roadShow = true; // ちょこっとプレイでも遊ぶ波（false まで）
+    yield* seatSwap(g.chokotto ? 5 : 8); // ちょこっとプレイは 5回（8回だと、道中が本編の4割をこえる。2.27.0）
     yield* waitClear(200);
+    g.roadShow = false;
 
     // 中ボス：？？？（正体を隠した滑沢。会話のあと、逃げていく）
     const mid = g.spawnStageBoss('namesawaMask', { x: FIELD_W / 2, y: -50 });
@@ -10576,11 +10638,13 @@ STAGES.push({
     yield* g.bossDown(mid, true);
     yield 60;
 
+    g.roadShow = true; // ちょこっとプレイでも遊ぶ波（false まで）
     [70, 314].forEach(x => laserFairy(x, 110));
     g.tasks.add(sideSweep(-1, 8, { color: 'purple', bcolor: 'purple', type: 'rice', y: 40 }));
     yield 100;
     g.tasks.add(sideSweep(1, 8, { color: 'purple', bcolor: 'purple', type: 'rice', y: 40 }));
     yield 200;
+    g.roadShow = false;
     for (const side of [-1, 1]) {
       spawnEnemy({
         x: FIELD_W / 2 + side * 100, y: -20, kind: 'bigfairy', color: 'yellow', hp: 320, r: 18, score: 20000, drops: { power: 4, point: 5 },
@@ -10601,6 +10665,7 @@ STAGES.push({
     yield 240;
     [80, 192, 304].forEach(x => laserFairy(x, 80));
     yield 60;
+    g.roadShow = true; // ちょこっとプレイでも遊ぶ波（false まで）
     [130, 254].forEach(x => handEnemy(x, { stopY: 140 }));
     yield 60;
     [120, 264].forEach(x => ringFairy(x, { color: 'blue', bcolor: 'yellow', type: 'rice', stopY: 120, times: 4, n: dv(10, 14, 20, 26) }));
@@ -11208,8 +11273,10 @@ STAGES.push({
     fairyLine(7, 60);
     yield 320;
     yield* waitClear(300);
+    g.roadShow = true; // ちょこっとプレイでも遊ぶ波（false まで）
     yield* fusumaGates(5);
     yield* waitClear(200);
+    g.roadShow = false;
 
     // 中ボス：？？？（赤いパーカーの子。名前は出さない）
     const mid = g.spawnStageBoss('midboss4', { x: FIELD_W / 2, y: -50 });
@@ -11232,6 +11299,7 @@ STAGES.push({
     yield 160;
     g.tasks.add(paperStream(1, dv(12, 16, 20, 24), 230));
     yield 280;
+    g.roadShow = true; // ちょこっとプレイでも遊ぶ波（false まで）
     for (let w = 0; w < 3; w++) {
       g.tasks.add(swarmStream(-1, 12, { y: 30 + w * 30, color: w % 2 ? 'red' : 'blue' }));
       g.tasks.add(swarmStream(1, 12, { y: 30 + w * 30, color: w % 2 ? 'red' : 'blue' }));
@@ -11657,8 +11725,10 @@ STAGES.push({
     [100, 284].forEach(x => handEnemy(x, { stopY: 120 }));
     yield 200;
     yield* waitClear(300);
+    g.roadShow = true; // ちょこっとプレイでも遊ぶ波（false まで）
     yield* yanariMarch();
     yield* waitClear(200);
+    g.roadShow = false;
 
     // 中ボス：家鳴 鳴音（名前は出さない。少し戦って奥へ逃げる）
     const mid = g.spawnStageBoss('yanariMid', { x: FIELD_W / 2, y: -50 });
@@ -11680,6 +11750,7 @@ STAGES.push({
     g.tasks.add(tileShower(480, dv(24, 36, 50, 68), ['purple', 'blue', 'white'], true));
     for (let i = 0; i < 6; i++) { wallPillar(i % 2 ? 1 : -1); yield 45; }
     yield* waitClear(500);
+    g.roadShow = true; // ちょこっとプレイでも遊ぶ波（false まで）
     for (let w = 0; w < 3; w++) {
       g.tasks.add(swarmStream(-1, 12, { y: 30 + w * 30, color: w % 2 ? 'red' : 'purple' }));
       g.tasks.add(swarmStream(1, 12, { y: 30 + w * 30, color: w % 2 ? 'red' : 'purple' }));
@@ -11691,6 +11762,7 @@ STAGES.push({
     yield 160;
     fairyLine(7, 50);
     yield 200;
+    g.roadShow = false;
     fallingBeam(rand(260, 380), true);
     yield* waitClear(900);
     yield 120;
@@ -12198,10 +12270,12 @@ STAGES.push({
     yield 160;
     g.tasks.add(paperRain(300, dv(30, 42, 56, 70)));
     yield 60;
+    g.roadShow = true; // ちょこっとプレイでも遊ぶ波（false まで）
     [80, 192, 304].forEach(x => sniperFairy(x, 100));
     yield 160;
     [100, 284].forEach(x => handEnemy(x, { stopY: 120 }));
     yield 160;
+    g.roadShow = false;
     yield* waitClear(300);
 
     // 中ボス：家鳴 鳴音（名前は出さない。会話のあと戦い、奥へ逃げる）
@@ -14724,7 +14798,8 @@ class EndingScene {
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
     if (this.page < this.data.pages.length) {
-      drawPortrait(ctx, this.g.charId, 130, 372, 3, this.page === 2 ? 'smug' : 'normal', this.frame);
+      // 店の前の場面（ENDINGS の noSelf）では、自機の立ち絵を出さない（「店に顔を出したかどうかは……誰も知らない。」という文に合わせる）
+      if (!(this.data.noSelf || []).includes(this.page)) drawPortrait(ctx, this.g.charId, 130, 372, 3, this.page === 2 ? 'smug' : 'normal', this.frame);
       // 右側に出るほかのキャラクター（ENDINGS の guest）
       const guest = this.data.guest;
       if (guest && this.page >= guest.from) drawPortrait(ctx, guest.id, 510, 380, 2.6, this.page >= guest.happyFrom ? 'happy' : 'normal', this.frame, true);
@@ -14734,8 +14809,8 @@ class EndingScene {
       const h = lines.length * 30 + 40;
       const band = ctx.createLinearGradient(0, 0, SCREEN_W, 0);
       band.addColorStop(0, 'rgba(8,4,24,0)');
-      band.addColorStop(90 / SCREEN_W, 'rgba(8,4,24,0.6)');
-      band.addColorStop(1 - 90 / SCREEN_W, 'rgba(8,4,24,0.6)');
+      band.addColorStop(90 / SCREEN_W, 'rgba(8,4,24,0.74)');
+      band.addColorStop(1 - 90 / SCREEN_W, 'rgba(8,4,24,0.74)');
       band.addColorStop(1, 'rgba(8,4,24,0)');
       ctx.fillStyle = band;
       ctx.fillRect(0, 150 - h / 2, SCREEN_W, h);
@@ -14811,7 +14886,7 @@ class StaffRollScene {
       const y = top + l.y;
       if (y < -30 || y > SCREEN_H + 30) continue;
       // 画面の上下のふちでは、うすくする
-      ctx.globalAlpha = Math.max(0, Math.min(1, Math.min(y, SCREEN_H - y) / 70));
+      ctx.globalAlpha = Math.max(0, Math.min(1, y / 70, (SCREEN_H - 34 - y) / 60)); // 下の案内の行には重ねない
       if (l.kind === 'role') {
         ctx.font = `700 15px ${FONT_JP}`;
         strokeText(ctx, l.text, SCREEN_W / 2, y, '#ffd890', 'rgba(20,10,40,0.9)', 3);
@@ -14832,10 +14907,10 @@ class StaffRollScene {
       ctx.globalAlpha = 1;
     }
     ctx.font = `12px ${FONT_JP}`;
-    ctx.fillStyle = 'rgba(220,210,255,0.7)';
+    const hint = (text, y) => strokeText(ctx, text, SCREEN_W / 2, y, 'rgba(230,220,255,0.95)', 'rgba(10,0,30,0.9)', 3); // ふちを付ける（エンディングの案内と同じ）
     if (this.done) {
-      if (this.stopped > 60 && Math.floor(this.frame / 30) % 2 === 0) ctx.fillText(Input.isTouch ? 'タップでつづける' : 'Z でつづける', SCREEN_W / 2, 446);
-    } else ctx.fillText(Input.isTouch ? '押しているあいだ早送り' : 'Z：早送り　X：とばす', SCREEN_W / 2, 466);
+      if (this.stopped > 60 && Math.floor(this.frame / 30) % 2 === 0) hint(Input.isTouch ? 'タップでつづける' : 'Z でつづける', 446);
+    } else hint(Input.isTouch ? '押しているあいだ早送り' : 'Z：早送り　X：とばす', 466);
   }
 }
 
@@ -15311,6 +15386,10 @@ function bootGame() {
   if (document.fonts && document.fonts.addEventListener) document.fonts.addEventListener('loadingdone', () => { spriteCache.clear(); panelCache.key = ''; });
   document.addEventListener('visibilitychange', () => {
     if (document.hidden && Game.scene instanceof GameScene && !Game.scene.halted) Game.scene.openPause();
+  });
+  // パソコンで、ほかの窓へ移ったとき（ページは見えたまま）も止める（2.27.0）
+  window.addEventListener('blur', () => {
+    if (!Input.isTouch && Game.scene instanceof GameScene && !Game.scene.halted) Game.scene.openPause();
   });
 
   const start = document.getElementById('start');
